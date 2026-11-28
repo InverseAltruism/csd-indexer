@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.15
+
+Operator: before this release is deployed, set `CSD_INDEX_CHECKPOINT_FLOOR` in the service's environment on every
+host that runs it, to the `checkpoint_floor` its `/health` reports today; unset, the floor is now the built-in 38142 on
+every host, where 0.3.14 read it from a file on the maintainers' host. Then the deploy is a pull, `npm ci` (the
+csd-sdk pins move) and a restart. No schema change; rollback is a checkout of 0.3.14 and `npm ci`, and the variable
+can stay set (0.3.14 reads it first).
+
+- The checkpoint floor is `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number, else the built-in 38142
+  (`CHECKPOINT_FLOOR_DEFAULT` in `src/config.ts`); no file is read for it. The default read a file at an absolute path
+  in the maintainers' private tree, so the public source named that path and an unset floor differed by host. A
+  stranger's indexer keeps the floor it had (the file was absent there). An empty, zero or negative value still takes
+  the default (`test/config-knob-positive.test.ts`), and the path check covers `src/config.ts` again.
+- Pins: csd-codec 0.1.18 to 0.1.19, csd-crypto 0.1.19 to 0.1.22, csd-light 0.1.24 to 0.1.28 (csd-client 0.1.18 to
+  0.1.21 under csd-light). Nothing the indexer runs changes: `src/merkle.ts` builds proofs with `merkleBranch`, which
+  is unchanged; csd-crypto's address and signer reads are unchanged; csd-light's route checks are unchanged. csd-codec
+  0.1.19's `verifyMerkleProof` also proves the position, and the suite's checks of served proofs now run that check,
+  the one the proofs' consumers run. csd-crypto 0.1.22 and csd-light 0.1.28 require csd-codec 0.1.19, so the three
+  move together and the lockfile holds one copy of each.
+
 ## 0.3.14
 
 Operator: the deploy is a pull, then a restart of `csd-indexer`; no dependency changes (the lockfile's root version
