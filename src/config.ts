@@ -1,10 +1,10 @@
 // Environment configuration for the standalone indexer. Everything is overridable
 // so a third party can point it at their own node + paths and run an identical
 // indexer (determinism is the audit; see the roadmap's honest limits).
-import { readFileSync } from "node:fs";
 
-// Declared before CFG: CFG's checkpointFloor calls checkpointDefault() while this module initializes.
-export const SPV_CHECKPOINT_FILE = "/opt/cairn_substrate/cairn/deploy/spv-checkpoint";
+// The unwind floor when CSD_INDEX_CHECKPOINT_FLOOR is unset. Declared before CFG, which reads it while this module
+// initializes.
+export const CHECKPOINT_FLOOR_DEFAULT = 38142;
 
 export const CFG = {
   // Node RPC (the source of truth). 8789 = the node itself. 8790 is the miner's RPC: never default to it.
@@ -51,14 +51,12 @@ export const CFG = {
   // flag tells a load balancer / failover client NOT to route value actions here. The raw
   // seconds_since_tip is always exposed so a consumer can apply its own threshold.
   staleSecs: num("CSD_STALE_SECS", 600),
-  // Never hard-unwind the index below this height. It is the highest SHIPPED SPV checkpoint across the
-  // wallet (namespv 29960, swapguard 38142) + bridge (31076); 38142 is the max. No honest reorg crosses
-  // a buried checkpoint, so a "reorg" that would unwind below it is a node tip-regression (db-loss /
-  // resync), not consensus moving. The primary defense is the chainwork regression guard in the sync
-  // loop; this floor is the backstop. Override if a deeper checkpoint ever ships.
-  // env value if a valid positive int, else the shared file, else 38142. The `|| checkpointDefault()` also
-  // guards the empty-string env case (num() turns "" into 0, which would silently disable the floor).
-  checkpointFloor: num("CSD_INDEX_CHECKPOINT_FLOOR", 0) || checkpointDefault(),
+  // Never hard-unwind the index below this height. The operator sets it to the newest SPV checkpoint the clients
+  // it serves have shipped: no honest reorg crosses a buried checkpoint, so a "reorg" that would unwind below it
+  // is a node tip-regression (db-loss / resync), not consensus moving. The primary defense is the chainwork
+  // regression guard in the sync loop; this floor is the backstop. Unset, empty, zero, negative or not a number,
+  // it is CHECKPOINT_FLOOR_DEFAULT, a height buried far below any honest reorg, so no typo disables the floor.
+  checkpointFloor: num("CSD_INDEX_CHECKPOINT_FLOOR", CHECKPOINT_FLOOR_DEFAULT),
   // Kill switch for the chainwork regression guard. Default on. If the guard ever wrongly HOLDs (e.g. a
   // backend served an inflated chainwork that poisoned our stored tip work), set CSD_INDEX_WORK_GUARD=0
   // to let the indexer advance again without a code change, then fix the source.
@@ -108,19 +106,10 @@ export const CFG = {
 export function host(): string { return CFG.listen.split(":")[0] || "127.0.0.1"; }
 export function port(): number { return Number(CFG.listen.split(":")[1] || 8793); }
 
-// Single source for the SPV checkpoint floor, shared with the watchdog (cairn/deploy/spv-checkpoint) so a
-// new checkpoint updates ONE file. The CSD_INDEX_CHECKPOINT_FLOOR env still overrides; the file is the
-// default; 38142 is the hard fallback if the file is absent (e.g. a third-party deploy).
-/** The positive number in `file`, else 38142 (file absent, unreadable, empty or not a positive number). */
-export function checkpointDefault(file = SPV_CHECKPOINT_FILE): number {
-  try { const v = Number(readFileSync(file, "utf8").trim()); return Number.isFinite(v) && v > 0 ? v : 38142; } catch { return 38142; }
-}
 function env(k: string, d: string): string { return process.env[k] ?? d; }
-// I4 (O-7 / P74-37): only a POSITIVE finite number is a usable knob value. The old body accepted negatives,
-// so CSD_INDEX_CHECKPOINT_FLOOR=-1 was truthy, survived the `|| checkpointDefault()` fallback at the
-// checkpointFloor site, and silently DISABLED the unwind floor (`converged < -1` never fires) while looking
-// configured. Zero already fell through to the default via that same `||`; this makes non-positive input
-// mean "unset" for every knob, so a typo can never turn a guard off quietly.
+// Only a POSITIVE finite number is a usable knob value: anything else means "unset" and takes the default, so a
+// typo cannot turn a guard off quietly (CSD_INDEX_CHECKPOINT_FLOOR=-1 would disable the unwind floor, as
+// `converged < -1` never fires). test/config-knob-positive.test.ts.
 function num(k: string, d: number): number { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? v : d; }
 // Failover backend list: explicit CSD_RPC_BACKENDS (comma list) wins; else the primary CSD_RPC plus the
 // on-host miner + standby RPCs (deduped). Primary stays first so it is preferred on a chainwork tie.

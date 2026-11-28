@@ -1,35 +1,17 @@
-// I4 (O-7 / P74-37): a non-positive env knob must mean "unset", not "configured".
+// A non-positive env knob means "unset", not "configured".
 //
-// config.ts's num() accepted any finite number, so CSD_INDEX_CHECKPOINT_FLOOR=-1 was truthy, survived the
-// `|| checkpointDefault()` fallback, and became the live floor. The checkpoint-floor backstop compares
-// `converged < CFG.checkpointFloor`, and converged never goes below scanFrom-1 (= -1 by default), so a
-// floor of -1 is UNREACHABLE: the 2026-07-05 backstop was silently disabled while looking configured.
-// Zero already fell through to the default via the same `||`; this makes every non-positive value do so.
+// config.ts's num() accepted any finite number, so CSD_INDEX_CHECKPOINT_FLOOR=-1 became the live floor. The
+// checkpoint-floor backstop compares `converged < CFG.checkpointFloor`, and converged never goes below scanFrom-1
+// (= -1 by default), so a floor of -1 is UNREACHABLE: the backstop was silently disabled while looking configured.
+// Every non-positive value now takes the default.
 //
 // The knob is resolved once at module load, so the several env values are probed in child processes
 // (test/_config-probe.ts) rather than by re-importing config.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { checkpointDefault } from "../src/config.js";
-
-// The floor an unset knob falls back to, from config.ts's own reader (the shared file when present, else 38142).
-const SHARED_DEFAULT = checkpointDefault();
-
-test("checkpointDefault: the positive number in the given file, else 38142", () => {
-  const dir = mkdtempSync(join(tmpdir(), "csdidx-ckpt-"));
-  try {
-    const file = (text: string) => { const f = join(dir, "spv-checkpoint"); writeFileSync(f, text); return f; };
-    assert.equal(checkpointDefault(file("45000\n")), 45000);
-    for (const bad of ["", "0", "-1", "abc", "Infinity"]) assert.equal(checkpointDefault(file(bad)), 38142, JSON.stringify(bad));
-    assert.equal(checkpointDefault(join(dir, "absent")), 38142, "an absent file falls back");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+import { readFileSync } from "node:fs";
+import { CHECKPOINT_FLOOR_DEFAULT } from "../src/config.js";
 
 type Probed = {
   checkpointFloor: number; scanFrom: number; finalDepth: number; pollSecs: number; maxAheadBlocks: number;
@@ -47,7 +29,7 @@ function probe(env: Record<string, string | undefined>): Probed {
 
 test("I4: CSD_INDEX_CHECKPOINT_FLOOR=-1 no longer becomes the live floor", async () => {
   const c = probe({ CSD_INDEX_CHECKPOINT_FLOOR: "-1" });
-  assert.equal(c.checkpointFloor, SHARED_DEFAULT, "a negative override falls back to the shared default, as an unset value does");
+  assert.equal(c.checkpointFloor, CHECKPOINT_FLOOR_DEFAULT, "a negative override falls back to the default, as an unset value does");
   assert.ok(c.checkpointFloor > 0, "the floor is a real positive height");
   assert.ok(c.checkpointFloor > c.scanFrom - 1,
     "a floor at or below scanFrom-1 is unreachable (converged never goes below scanFrom-1), i.e. silently disabled");
@@ -60,10 +42,24 @@ test("I4: the same rule holds for every other knob a typo could disable", async 
   assert.equal(c.maxAheadBlocks, 128, "negative delta cap falls back to the default");
 });
 
+// The default read a file at an absolute path on the maintainers' host, so an unset floor was that host's file there
+// and 38142 everywhere else, and the public source named a private path. The floor an operator wants is the
+// variable (a unit drop-in); unset, it is one built-in height on every host.
+test("unset, the floor is the built-in height on every host, and config.ts reads no file for it", async () => {
+  assert.equal(CHECKPOINT_FLOOR_DEFAULT, 38142);
+  assert.equal(probe({}).checkpointFloor, 38142);
+  const src = readFileSync(new URL("../src/config.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /readFileSync|node:fs|spv-checkpoint/, "the floor comes from the environment or the built-in height only");
+});
+
+test("HAPPY PATH: the production value in CSD_INDEX_CHECKPOINT_FLOOR is the floor in force", async () => {
+  assert.equal(probe({ CSD_INDEX_CHECKPOINT_FLOOR: "145564" }).checkpointFloor, 145564);
+});
+
 // ── PAIRED HAPPY-PATH: the legitimate shapes resolve exactly as they do today ──
-test("HAPPY PATH: unset resolves to the shared default (the production shape)", async () => {
+test("HAPPY PATH: unset resolves to the defaults", async () => {
   const c = probe({});
-  assert.equal(c.checkpointFloor, SHARED_DEFAULT);
+  assert.equal(c.checkpointFloor, CHECKPOINT_FLOOR_DEFAULT);
   assert.equal(c.scanFrom, 0);
   assert.equal(c.finalDepth, 6);
   assert.equal(c.pollSecs, 15);
@@ -77,8 +73,8 @@ test("HAPPY PATH: a legitimate positive override is honored unchanged", async ()
 });
 
 test("HAPPY PATH: an empty string and zero still mean 'unset', exactly as before", async () => {
-  assert.equal(probe({ CSD_INDEX_CHECKPOINT_FLOOR: "" }).checkpointFloor, SHARED_DEFAULT);
-  assert.equal(probe({ CSD_INDEX_CHECKPOINT_FLOOR: "0" }).checkpointFloor, SHARED_DEFAULT);
+  assert.equal(probe({ CSD_INDEX_CHECKPOINT_FLOOR: "" }).checkpointFloor, CHECKPOINT_FLOOR_DEFAULT);
+  assert.equal(probe({ CSD_INDEX_CHECKPOINT_FLOOR: "0" }).checkpointFloor, CHECKPOINT_FLOOR_DEFAULT);
   assert.equal(probe({ CSD_INDEX_FROM: "0" }).scanFrom, 0, "scanFrom's own default is 0, so an explicit 0 is a no-op");
 });
 

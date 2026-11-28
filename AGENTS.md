@@ -44,18 +44,13 @@ contributor here:
 - Docs: this file holds what stays true (no version tables, no status snapshots; versions live in `package.json` and
   tags, live state comes from a live query). Dates are absolute, no em dashes.
 
-Known deviation (not exhaustive): `src/config.ts` reads the shared SPV checkpoint file from a sibling checkout when
-present and falls back to the built-in floor (`checkpointDefault`, which the tests call with a path of their own). The
-path (`SPV_CHECKPOINT_FILE`) is an absolute path on the maintainers' host, published in this public repo; on any other
-machine the file is absent and the fallback applies. `scripts/dashes-exceptions.json` lists the file for that reason.
-
 ## The stack around it
 
 The chain is the only source of truth; every layer above is a deterministic replay of chain events. Trust is never
 laundered: every read carries an honest trust level and UI gates fail closed.
 
 - Reads from: the CSD node RPC (compute-substrate, Rust; this indexer's sole source of truth), with multi-backend
-  failover, and the shared spv-checkpoint file when present.
+  failover.
 - Depends on (npm, exact-pinned): `@inversealtruism/csd-codec`, `csd-crypto` and `csd-light` from csd-sdk, the L0
   SDK. A version bump of codec here moves in lockstep with csd-sdk, cairnx and the wallet.
 - Consumed by: cairnx, the settlement resolver (its scanner reads through `CSD_INDEXER`; complete proposal and
@@ -97,9 +92,9 @@ is a narrative in `docs/incidents/README.md`.
   unparseable. The comparison is strict `<`. Kill switch `CSD_INDEX_WORK_GUARD=0`. `test/reorg-e2e.test.ts`,
   `test/guard-hygiene.test.ts`, `test/chainwork-*.test.ts`.
 - Checkpoint floor (incident 1): never hard-unwind below the highest shipped SPV checkpoint. The floor is
-  `CSD_INDEX_CHECKPOINT_FLOOR` when set, else the number in the shared spv-checkpoint file (path in `src/config.ts`),
-  else the built-in fallback 38142 (`checkpointDefault`); an empty env string does not disable it.
-  `test/checkpoint-floor.test.ts`, `test/config-knob-positive.test.ts`.
+  `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number (the operator sets it to the checkpoint its clients ship),
+  else the built-in 38142 (`CHECKPOINT_FLOOR_DEFAULT`); an empty, zero or negative value does not disable it, and no
+  file is read for it. `test/checkpoint-floor.test.ts`, `test/config-knob-positive.test.ts`.
 - Never unwind on absence of evidence (incident 3): only a confirmed contiguous hash mismatch justifies an unwind,
   and a null block from the node aborts the pass: below the tip window, the first height the node does not answer ends
   the walk, so the pass costs a bounded number of reads. `test/reorg-absence-clamp.test.ts`, `test/reorg-e2e.test.ts`,
