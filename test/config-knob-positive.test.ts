@@ -10,7 +10,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CHECKPOINT_FLOOR_DEFAULT } from "../src/config.js";
 
 type Probed = {
@@ -18,14 +20,15 @@ type Probed = {
   routePlausibility: boolean; workEscapeCycles: number; powVerifyTimeoutMs: number; routeBlockSecs: number;
   maxSse: number; maxWs: number; maxSubKeys: number; maxStreamBuffer: number;
 };
-function probe(env: Record<string, string | undefined>): Probed {
+function probeRun(env: Record<string, string | undefined>): { cfg: Probed; stderr: string } {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("CSD_")) e[k] = v;
   for (const [k, v] of Object.entries(env)) if (v !== undefined) e[k] = v;
   const r = spawnSync("node_modules/.bin/tsx", ["test/_config-probe.ts"], { env: e, encoding: "utf8" });
   assert.equal(r.status, 0, `config probe exited ${r.status}: ${r.stderr}`);
-  return JSON.parse(r.stdout);
+  return { cfg: JSON.parse(r.stdout), stderr: r.stderr };
 }
+const probe = (env: Record<string, string | undefined>): Probed => probeRun(env).cfg;
 
 test("I4: CSD_INDEX_CHECKPOINT_FLOOR=-1 no longer becomes the live floor", async () => {
   const c = probe({ CSD_INDEX_CHECKPOINT_FLOOR: "-1" });
@@ -42,14 +45,70 @@ test("I4: the same rule holds for every other knob a typo could disable", async 
   assert.equal(c.maxAheadBlocks, 128, "negative delta cap falls back to the default");
 });
 
-// The default read a file at an absolute path on the maintainers' host, so an unset floor was that host's file there
-// and 38142 everywhere else, and the public source named a private path. The floor an operator wants is the
-// variable (a unit drop-in); unset, it is one built-in height on every host.
-test("unset, the floor is the built-in height on every host, and config.ts reads no file for it", async () => {
+// The floor: CSD_INDEX_CHECKPOINT_FLOOR when a positive number, else the number in the file CSD_INDEX_CHECKPOINT_FILE
+// names (read as 0.3.14 read its file), else the built-in 38142. The public source names no file of its own: a file
+// is read only when the operator names it, and a named file that gives no floor is warned about once, at start.
+const FILE_WARNING = /CSD_INDEX_CHECKPOINT_FILE .*checkpoint floor is the built-in 38142/;
+function withFiles(run: (file: (text: string) => string, dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "csdidx-ckpt-"));
+  let n = 0;
+  try { run((text) => { const f = join(dir, `ckpt-${n++}`); writeFileSync(f, text); return f; }, dir); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+function floorRow(env: Record<string, string | undefined>, floor: number, warns: boolean, row: string): void {
+  const { cfg, stderr } = probeRun(env);
+  assert.equal(cfg.checkpointFloor, floor, row);
+  if (warns) assert.match(stderr, FILE_WARNING, `${row}: one warning`);
+  else assert.doesNotMatch(stderr, /CSD_INDEX_CHECKPOINT_FILE/, `${row}: no warning`);
+}
+
+test("checkpoint floor precedence: neither variable is the built-in, on every host", () => {
   assert.equal(CHECKPOINT_FLOOR_DEFAULT, 38142);
-  assert.equal(probe({}).checkpointFloor, 38142);
+  floorRow({}, 38142, false, "nothing set");
+  floorRow({ CSD_INDEX_CHECKPOINT_FILE: "" }, 38142, false, "an empty file variable is unset");
+});
+
+test("checkpoint floor precedence: a positive CSD_INDEX_CHECKPOINT_FLOOR wins over the file, which is not read", () => {
+  withFiles((file, dir) => {
+    floorRow({ CSD_INDEX_CHECKPOINT_FLOOR: "145564", CSD_INDEX_CHECKPOINT_FILE: file("140000\n") }, 145564, false, "floor over a good file");
+    floorRow({ CSD_INDEX_CHECKPOINT_FLOOR: "145564", CSD_INDEX_CHECKPOINT_FILE: join(dir, "absent") }, 145564, false, "floor over a missing file");
+  });
+});
+
+test("checkpoint floor precedence: the file's number when the floor variable gives none", () => {
+  withFiles((file) => {
+    floorRow({ CSD_INDEX_CHECKPOINT_FILE: file("145564\n") }, 145564, false, "file, floor unset");
+    floorRow({ CSD_INDEX_CHECKPOINT_FILE: file(" 145564 \n") }, 145564, false, "file with surrounding whitespace");
+    for (const bad of ["", "0", "-1", "abc"]) {
+      floorRow({ CSD_INDEX_CHECKPOINT_FLOOR: bad, CSD_INDEX_CHECKPOINT_FILE: file("145564") }, 145564, false, `file, floor ${JSON.stringify(bad)}`);
+    }
+  });
+});
+
+test("checkpoint floor: a file's number below or above the built-in is the floor as written", () => {
+  withFiles((file) => {
+    floorRow({ CSD_INDEX_CHECKPOINT_FILE: file("1000") }, 1000, false, "below the built-in");
+    floorRow({ CSD_INDEX_CHECKPOINT_FILE: file("200000") }, 200000, false, "above the built-in");
+  });
+});
+
+test("checkpoint floor: a named file that is missing or holds no positive number is the built-in, with one warning naming the path", () => {
+  withFiles((file, dir) => {
+    const absent = join(dir, "absent");
+    const { stderr } = probeRun({ CSD_INDEX_CHECKPOINT_FILE: absent });
+    assert.equal(stderr.split("\n").filter((l) => FILE_WARNING.test(l)).length, 1, "exactly one warning line");
+    assert.ok(stderr.includes(absent), "the warning names the path");
+    floorRow({ CSD_INDEX_CHECKPOINT_FILE: absent }, 38142, true, "missing file");
+    floorRow({ CSD_INDEX_CHECKPOINT_FILE: dir }, 38142, true, "a directory, unreadable as a file");
+    for (const bad of ["", "0", "-1", "abc", "Infinity", "145564 145565"]) {
+      floorRow({ CSD_INDEX_CHECKPOINT_FILE: file(bad) }, 38142, true, `malformed file ${JSON.stringify(bad)}`);
+    }
+  });
+});
+
+test("src/config.ts names no host path for the checkpoint", () => {
   const src = readFileSync(new URL("../src/config.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /readFileSync|node:fs|spv-checkpoint/, "the floor comes from the environment or the built-in height only");
+  assert.doesNotMatch(src, /\/opt\/|cairn_substrate|spv-checkpoint/, "a file is read only when CSD_INDEX_CHECKPOINT_FILE names it");
 });
 
 test("HAPPY PATH: the production value in CSD_INDEX_CHECKPOINT_FLOOR is the floor in force", async () => {

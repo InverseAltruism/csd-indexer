@@ -92,9 +92,10 @@ is a narrative in `docs/incidents/README.md`.
   unparseable. The comparison is strict `<`. Kill switch `CSD_INDEX_WORK_GUARD=0`. `test/reorg-e2e.test.ts`,
   `test/guard-hygiene.test.ts`, `test/chainwork-*.test.ts`.
 - Checkpoint floor (incident 1): never hard-unwind below the highest shipped SPV checkpoint. The floor is
-  `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number (the operator sets it to the checkpoint its clients ship),
-  else the built-in 38142 (`CHECKPOINT_FLOOR_DEFAULT`); an empty, zero or negative value does not disable it, and no
-  file is read for it. `test/checkpoint-floor.test.ts`, `test/config-knob-positive.test.ts`.
+  `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number, else the number in the file `CSD_INDEX_CHECKPOINT_FILE`
+  names when set, else the built-in 38142 (`CHECKPOINT_FLOOR_DEFAULT`); an empty, zero or negative value does not
+  disable it, a named file that gives no number warns once at start, and the repo names no file of its own.
+  `test/checkpoint-floor.test.ts`, `test/config-knob-positive.test.ts`.
 - Never unwind on absence of evidence (incident 3): only a confirmed contiguous hash mismatch justifies an unwind,
   and a null block from the node aborts the pass: below the tip window, the first height the node does not answer ends
   the walk, so the pass costs a bounded number of reads. `test/reorg-absence-clamp.test.ts`, `test/reorg-e2e.test.ts`,

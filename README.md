@@ -41,6 +41,8 @@ docker run -p 8793:8793 -v csd-index:/data -e CSD_RPC=http://host.docker.interna
 | `CSD_INDEX_LISTEN` | `127.0.0.1:8793` | where the explorer + API listen |
 | `CSD_INDEX_FROM` | `0` | first block to index |
 | `CSD_CONFIRMATIONS_FINAL` | `6` | confirmations at which `/tx/:id/status` says `final` and an event says `confirmed` (a deeper reorg is still followed) |
+| `CSD_INDEX_CHECKPOINT_FLOOR` | *(unset)* | the height below which the index is never unwound: the newest SPV checkpoint your clients ship; wins over the file below |
+| `CSD_INDEX_CHECKPOINT_FILE` | *(unset)* | a file holding that height as one number (e.g. `/path/to/checkpoint`), read at every start; a file that is missing or holds no positive number logs one warning and leaves the floor at `38142`, the floor when neither is set |
 
 It tracks the chain continuously and handles reorgs safely: if the network reorganizes, the
 indexer rewinds the affected blocks and replays the correct ones, so the data always matches the

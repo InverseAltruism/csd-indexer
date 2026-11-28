@@ -152,8 +152,8 @@ or in Postgres.
 ## 2. Settings
 
 `README.md` "Run your own" lists the settings an operator usually sets: `CSD_RPC`, `CSD_INDEX_DB`, `CSD_INDEX_PG`,
-`CSD_INDEX_PG_SCHEMA`, `CSD_INDEX_PG_POOL`, `CSD_INDEX_LISTEN`, `CSD_INDEX_FROM` and `CSD_CONFIRMATIONS_FINAL`
-(`test/docs-env.test.ts` checks that table and the Dockerfile against `src/config.ts`). The others `src/config.ts`
+`CSD_INDEX_PG_SCHEMA`, `CSD_INDEX_PG_POOL`, `CSD_INDEX_LISTEN`, `CSD_INDEX_FROM`, `CSD_CONFIRMATIONS_FINAL`,
+`CSD_INDEX_CHECKPOINT_FLOOR` and `CSD_INDEX_CHECKPOINT_FILE` (`test/docs-env.test.ts` checks that table and the Dockerfile against `src/config.ts`). The others `src/config.ts`
 reads:
 
 | Setting | Default | Meaning |
@@ -161,7 +161,6 @@ reads:
 | `CSD_RPC_BACKENDS` | `CSD_RPC`; with the default `CSD_RPC`, also :8790 and :8795 | failover backends, primary first |
 | `CSD_INDEX_POLL` | 15 | seconds between sync passes |
 | `CSD_STALE_SECS` | 600 | seconds since the tip block's time before `/health` reports `stale` |
-| `CSD_INDEX_CHECKPOINT_FLOOR` | 38142 | no unwind below this height; set it to the newest checkpoint your clients ship |
 | `CSD_INDEX_WORK_GUARD` | on | `0` turns the chainwork regression guard off |
 | `CSD_RPC_TIMEOUT` | 10000 | milliseconds before a serial-poll node read is aborted |
 | `CSD_RPC_WORK_ESCAPE` | 20 | cycles the active backend may stay below the best chainwork before a forced switch |
@@ -239,8 +238,13 @@ The endpoint list for integrators is `README.md` "The API"; keep it in step with
 
 Chainwork regression guard and checkpoint floor. The guard holds when the node presents less accumulated chainwork
 than the indexed tip (strict `<`) and fails closed when the node's chainwork is missing or unparseable; the floor is
-the backstop under it. The floor is `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number, else the built-in
-38142 (`CHECKPOINT_FLOOR_DEFAULT`); an empty, zero or negative value does not disable it. `docs/incidents/README.md` 1 is why both
+the backstop under it. The floor is `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number, else the number in
+the file `CSD_INDEX_CHECKPOINT_FILE` names when that variable is set (the whole file, trimmed, must be one positive
+number), else the built-in 38142 (`CHECKPOINT_FLOOR_DEFAULT`). An empty, zero or negative floor value falls through to
+the file; a named file that is missing, unreadable or holds anything else gives the built-in and one warning line at
+start naming the path, and `/health` then reports `checkpoint_floor` 38142. The repo names no file of its own: one is
+read only when the operator names it, so an operator who keeps one checkpoint file moves the floor at the next
+restart without editing the unit. `docs/incidents/README.md` 1 is why both
 exist.
 
 Anti-wedge clamps. `safeValue` clamps to int64 max: an over-range bind throws inside `writeBlock`, the transaction

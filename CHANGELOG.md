@@ -2,17 +2,23 @@
 
 ## 0.3.15
 
-Operator: before this release is deployed, set `CSD_INDEX_CHECKPOINT_FLOOR` in the service's environment on every
-host that runs it, to the `checkpoint_floor` its `/health` reports today; unset, the floor is now the built-in 38142 on
-every host, where 0.3.14 read it from a file on the maintainers' host. Then the deploy is a pull, `npm ci` (the
-csd-sdk pins move) and a restart. No schema change; rollback is a checkout of 0.3.14 and `npm ci`, and the variable
-can stay set (0.3.14 reads it first).
+Operator: before this release is deployed, an operator whose floor came from the checkpoint file 0.3.14 read sets
+`CSD_INDEX_CHECKPOINT_FILE` to that file's path in the service's environment, on every host that runs it; without it
+(or `CSD_INDEX_CHECKPOINT_FLOOR`) the floor is now the built-in 38142. 0.3.14 does not read the new variable, so
+setting it early changes nothing, and `/health`'s `checkpoint_floor` reads the same before and after the deploy. Then
+the deploy is a pull, `npm ci` (the csd-sdk pins move) and a restart. No schema change; rollback is a checkout of
+0.3.14 and `npm ci`, with the variable left set.
 
-- The checkpoint floor is `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number, else the built-in 38142
-  (`CHECKPOINT_FLOOR_DEFAULT` in `src/config.ts`); no file is read for it. The default read a file at an absolute path
-  in the maintainers' private tree, so the public source named that path and an unset floor differed by host. A
-  stranger's indexer keeps the floor it had (the file was absent there). An empty, zero or negative value still takes
-  the default (`test/config-knob-positive.test.ts`), and the path check covers `src/config.ts` again.
+- The checkpoint floor is `CSD_INDEX_CHECKPOINT_FLOOR` when it is a positive number, else the number in the file
+  `CSD_INDEX_CHECKPOINT_FILE` names when that variable is set, read as 0.3.14 read its file (the whole file, trimmed,
+  one positive number), else the built-in 38142 (`CHECKPOINT_FLOOR_DEFAULT` in `src/config.ts`). Both variables are
+  unset by default. 0.3.14 read a file at an absolute path in the maintainers' private tree whenever the floor
+  variable was unset, so the public source named that path and an unset floor differed by host; the repo now names no
+  file, and a file is read only when the operator names it, so a checkpoint file the operator keeps still moves the
+  floor at the next restart. A named file that is missing, unreadable or holds anything else gives the built-in, as a
+  missing file did in 0.3.14, plus one warning line at start naming the path; `/health` then reports 38142. A
+  stranger's indexer keeps the floor it had. An empty, zero or negative floor value falls through as before
+  (`test/config-knob-positive.test.ts`), and the path check covers `src/config.ts` again.
 - Pins: csd-codec 0.1.18 to 0.1.19, csd-crypto 0.1.19 to 0.1.22, csd-light 0.1.24 to 0.1.28 (csd-client 0.1.18 to
   0.1.21 under csd-light). Nothing the indexer runs changes: `src/merkle.ts` builds proofs with `merkleBranch`, which
   is unchanged; csd-crypto's address and signer reads are unchanged; csd-light's route checks are unchanged. csd-codec

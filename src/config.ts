@@ -1,9 +1,10 @@
 // Environment configuration for the standalone indexer. Everything is overridable
 // so a third party can point it at their own node + paths and run an identical
 // indexer (determinism is the audit; see the roadmap's honest limits).
+import { readFileSync } from "node:fs";
 
-// The unwind floor when CSD_INDEX_CHECKPOINT_FLOOR is unset. Declared before CFG, which reads it while this module
-// initializes.
+// The unwind floor when neither CSD_INDEX_CHECKPOINT_FLOOR nor CSD_INDEX_CHECKPOINT_FILE gives one. Declared before
+// CFG, which reads it while this module initializes.
 export const CHECKPOINT_FLOOR_DEFAULT = 38142;
 
 export const CFG = {
@@ -54,9 +55,11 @@ export const CFG = {
   // Never hard-unwind the index below this height. The operator sets it to the newest SPV checkpoint the clients
   // it serves have shipped: no honest reorg crosses a buried checkpoint, so a "reorg" that would unwind below it
   // is a node tip-regression (db-loss / resync), not consensus moving. The primary defense is the chainwork
-  // regression guard in the sync loop; this floor is the backstop. Unset, empty, zero, negative or not a number,
-  // it is CHECKPOINT_FLOOR_DEFAULT, a height buried far below any honest reorg, so no typo disables the floor.
-  checkpointFloor: num("CSD_INDEX_CHECKPOINT_FLOOR", CHECKPOINT_FLOOR_DEFAULT),
+  // regression guard in the sync loop; this floor is the backstop. CSD_INDEX_CHECKPOINT_FLOOR when a positive
+  // number; else the number in the file CSD_INDEX_CHECKPOINT_FILE names, when set (an operator keeps one checkpoint
+  // file that every restart reads); else CHECKPOINT_FLOOR_DEFAULT, a height buried far below any honest reorg. An
+  // empty, zero, negative or non-numeric floor and an unusable file both fall through, so no typo disables the floor.
+  checkpointFloor: num("CSD_INDEX_CHECKPOINT_FLOOR", 0) || checkpointFileFloor(env("CSD_INDEX_CHECKPOINT_FILE", "")),
   // Kill switch for the chainwork regression guard. Default on. If the guard ever wrongly HOLDs (e.g. a
   // backend served an inflated chainwork that poisoned our stored tip work), set CSD_INDEX_WORK_GUARD=0
   // to let the indexer advance again without a code change, then fix the source.
@@ -106,6 +109,17 @@ export const CFG = {
 export function host(): string { return CFG.listen.split(":")[0] || "127.0.0.1"; }
 export function port(): number { return Number(CFG.listen.split(":")[1] || 8793); }
 
+/** The floor from CSD_INDEX_CHECKPOINT_FILE: unset or empty is the built-in floor, silently. */
+function checkpointFileFloor(file: string): number { return file ? checkpointFromFile(file) : CHECKPOINT_FLOOR_DEFAULT; }
+/** The positive number in `file`, else the built-in floor (file absent, unreadable, empty or not a positive number),
+ *  with one warning naming the path, so a wrong path shows in the log; /health then reports the built-in floor. */
+export function checkpointFromFile(file: string): number {
+  try { const v = Number(readFileSync(file, "utf8").trim()); if (Number.isFinite(v) && v > 0) return v; checkpointFileUnusable(file, "not a positive number"); } catch (e) { checkpointFileUnusable(file, (e as NodeJS.ErrnoException).code ?? String(e)); }
+  return CHECKPOINT_FLOOR_DEFAULT;
+}
+function checkpointFileUnusable(file: string, why: string): void {
+  console.warn(`[config] CSD_INDEX_CHECKPOINT_FILE ${file}: ${why}; checkpoint floor is the built-in ${CHECKPOINT_FLOOR_DEFAULT}`);
+}
 function env(k: string, d: string): string { return process.env[k] ?? d; }
 // Only a POSITIVE finite number is a usable knob value: anything else means "unset" and takes the default, so a
 // typo cannot turn a guard off quietly (CSD_INDEX_CHECKPOINT_FLOOR=-1 would disable the unwind floor, as
