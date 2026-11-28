@@ -51,7 +51,7 @@ test("on a sandbox, only the tracked offences outside the exceptions are reporte
     put("src/local.ts", 'import { a } from "../cairnx.js";\nimport { b } from "../csd-local.ts";\n');
     put("src/config.ts", 'readFileSync("/opt/cairn_substrate/cairn/deploy/spv-checkpoint");\n');
     const found = offences(dir);
-    assert.deepEqual(found.map((l) => l.split(":")[0]).sort(), ["README.md", "src/reads-host.ts", "src/reads-sdk.mjs", "tools/run.sh"]);
+    assert.deepEqual(found.map((l) => l.split(":")[0]).sort(), ["README.md", "src/config.ts", "src/reads-host.ts", "src/reads-sdk.mjs", "tools/run.sh"]);
     assert.ok(found.includes("README.md: em dash (U+2014)"));
     assert.ok(found.includes("src/reads-sdk.mjs: reads a sibling checkout (../csd-sdk)"));
 
