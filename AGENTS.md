@@ -75,6 +75,8 @@ setting with its default (2), the ingest and reorg flows (3) and the API's maint
   negative or not a number falls back to its default (`test/config-knob-positive.test.ts`).
 - Store: `src/db.ts`, one async `Store` interface over `SqliteStore` (node:sqlite, WAL) and `PgStore` (pg Pool),
   selected only by `CFG.pg`, and the schema: every row carries `height`, except in the two derived totals tables.
+- Key map: `src/keys.ts` (the fold of key records from `proposals` rows, `/key/:a`, `/exposure`), `src/keycheck.ts`
+  (the comparison with the node's `/key`, run between sync passes).
 - Read side: `src/queries.ts` (the SQL and the bigint-safe JSON), `src/merkle.ts` (proofs from csd-codec's
   `merkleBranch` with the PoW-committed header root, never a self-recomputed one), `src/analytics.ts` (memoized per
   tip), `src/server.ts` (the Express app and every route), `src/stream.ts` and `src/events.ts` (the event bus, SSE
@@ -119,6 +121,12 @@ is a narrative in `docs/incidents/README.md`.
   in `authorHold` (the cairn watchdog's interface; keep the name); with a start above 0 any coin the index does not
   hold gives no author instead. The coinbase is no record: its output 0's payee is `txs.miner`. `test/indexer.test.ts`,
   `test/author-hold.test.ts`, `test/miner-column.test.ts`, `test/first-occurrence-floor.test.ts`.
+- Key map: an address's binding is csd-light's `applyKeyRecords` over the key records the index stored (`proposals` in
+  `KEY_RECORD_DOMAIN`, author `proposer`, place height and `txs.pos`), folded on read under K and H from
+  `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`; no table of its own, so unwind, replay and a change of K or H need
+  nothing. A K or H that is not a height, or a pair the fold refuses, stops the start. The comparison with the node's
+  `/key` logs a disagreement and lists it in `/health` `keyCheck`, never stops the indexer, and compares only at one
+  tip with a node that names `key_records_from` equal to K. `test/key-map*.test.ts`, `test/key-check.test.ts`.
 - First occurrence: a txid has one row in `txs`, `proposals` and `attestations`, and its outputs one row each, at the
   lowest height and position the indexed chain holds it (csd-sdk `packages/cairnx/CONVENTION.md` section 32). A later
   occurrence writes one `tx_repeats` row and nothing else, and an output keeps its first spender. Block tx lists read
@@ -134,8 +142,8 @@ is a narrative in `docs/incidents/README.md`.
   `test/storable-text.test.ts`; `test/_reconcile.mjs` compares the node's domains after the same replacement.
 - Determinism deps (csd-codec, csd-crypto, csd-light) are exact-pinned in `package.json`, no carets (CI enforces): a
   floated version is a determinism fork seam across the ecosystem. csd-light is the ecosystem-pinned source of the
-  ROUTE-1 checks and of the LWMA window they anchor on; the emission schedule is csd-codec's. A dep bump must also
-  move `version`, so one version string never denotes two determinism-dep sets. `test/ci-workflow.test.ts`,
+  ROUTE-1 checks, of the LWMA window they anchor on and of the key record fold; the emission schedule is csd-codec's.
+  A dep bump must also move `version`, so one version string never denotes two determinism-dep sets. `test/ci-workflow.test.ts`,
   `test/analytics-lockstep.test.ts`.
 - ROUTE-1: a non-primary backend may win on work or height only if its tip header is PoW-valid and hash-bound
   (`tipHeaderPowOk`) and plausible (`contenderPlausible`) against the indexer's own stored headers, never the live

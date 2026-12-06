@@ -43,6 +43,9 @@ docker run -p 8793:8793 -v csd-index:/data -e CSD_RPC=http://host.docker.interna
 | `CSD_CONFIRMATIONS_FINAL` | `6` | confirmations at which `/tx/:id/status` says `final` and an event says `confirmed` (a deeper reorg is still followed) |
 | `CSD_INDEX_CHECKPOINT_FLOOR` | *(unset)* | the height below which the index is never unwound: the newest SPV checkpoint your clients ship; wins over the file below |
 | `CSD_INDEX_CHECKPOINT_FILE` | *(unset)* | a file holding that height as one number (e.g. `/path/to/checkpoint`), read at every start; a file that is missing or holds no positive number logs one warning and leaves the floor at `38142`, the floor when neither is set |
+| `CSD_KEY_RECORDS_FROM` | *(unset)* | K, the height key records count from, as the node release that names the fork height gives it; unset, no key record binds |
+| `CSD_PQ_HEIGHT` | *(unset)* | H, the fork height, from which a key record replaces the address's binding; needs K, and K at most H. A value of either that is not a height, or a pair no node release can have, stops the start |
+| `CSD_KEY_CHECK_SECS` | `600` | seconds between two comparisons of the key map with the node's `/key` (in `npm run run-all`) |
 
 It tracks the chain continuously and handles reorgs safely: if the network reorganizes, the
 indexer rewinds the affected blocks and replays the correct ones, so the data always matches the
@@ -128,6 +131,18 @@ The extras:
   - Integers in either format, `value` included, are a JSON number up to 2^53 - 1 and a decimal string above it.
     An `expires_epoch` above 2^53 - 1 is stored as 2^53 and travels as the string `"9007199254740992"` in both
     formats.
+- `GET /key/:a`: the address's binding in the shape of the node's `/key` (`ok`, `address`, `tip`, `tip_height`,
+  `key_records_from`, `key: { commitment, txid, height }` or null), with `pq_height` and `records`, every key record
+  the address authored in chain order, `[{ commitment, txid, height, pos, binds }]`. A key record is a proposal in the
+  domain `csd.key` whose text is exactly `slh-dsa-sha2-128s` and whose expiry fits 32 bits; `binds` says whether it
+  set the binding under `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`: from K the first record binds, a later one before
+  H changes nothing, and from H each record replaces the binding; a record below K, or any record while K is unset,
+  binds nothing. The commitments the address has had are the records with `binds`. There is no `pending`: the
+  indexer sees no pool. A malformed address is 400, an empty index 503.
+- `GET /exposure`: coins in base units, and how many addresses hold them, at addresses that have spent a coin (their
+  public key is on chain: `key_shown`) and at addresses that hold coins and never spent (`key_not_shown`), and every
+  bound address with what it holds (`bound`), at `height`, with `key_records_from` and `pq_height`. An empty index is
+  503.
 - `GET /address/:a/reputation`: aggregates over the address's newest 200 attestations; past that the
   answer says `truncated: true` and names the window.
 - `GET /miners/coinbase?limit=N`: the same totals for every address, most outputs first (limit 1 to 1000,
@@ -152,7 +167,11 @@ The extras:
   that runs no sync loop), and `stale`; `build`
   (`commit`, the first 7 characters of the checkout's HEAD this process loaded, or `unknown`, and `startedAt` in
   milliseconds), read once at start, so a pull without a restart shows as a mismatch with the tree; and
-  `checkpoint_floor`, the height below which this process does not unwind.
+  `checkpoint_floor`, the height below which this process does not unwind; `key_records_from` and `pq_height`, the K
+  and H the key map applies (null while unset); and `keyCheck`, the last comparison of the key map with the node's
+  `/key` (null before one, and in a process that runs no sync loop): `ran_at`, `skipped` (why the last run compared
+  nothing, or null) and `compared` (`at_height`, `at_hash`, `checked`, `disagreements: [{ address, index, node }]` and
+  `ran_at` of the last run that compared; a later run that compares nothing leaves it in place).
   The tip fields come from the node and are not proof-of-work checked by the indexer: use them as a
   liveness hint, not to pick a fork.
 
@@ -241,4 +260,14 @@ below that height, so first means first at or above it. SQLite serves tens of re
 hundreds (see SQLite or Postgres above). `/analytics/miners` credits a block to the address its coinbase's first
 output pays, which the miner chooses: the shares are a display figure, not proof of who mined. A record's author is
 read from the indexer's own outputs, so with `CSD_INDEX_FROM` above 0 any coin the index does not hold gives a record
-no author (it cannot tell a coin below its start from a missing one); from 0 such a record holds the index. MIT licensed.
+no author (it cannot tell a coin below its start from a missing one); from 0 such a record holds the index. A key
+record with no author binds nobody in `/key`.
+
+The key map (`/key/:a`) is the indexer's own reading of the key records, by the rule csd-light applies, from the
+proposals it stored: it checks no signature and takes the author from the coin, as for any record, because the node
+it reads from checked the block. It compares itself with the node's `/key` every `CSD_KEY_CHECK_SECS`: every address
+with a key record and 16 others drawn at random, only while the node's tip before and after the run, and the tip its
+answers name, equal the index's tip, and only against a node whose answer names `key_records_from` equal to
+`CSD_KEY_RECORDS_FROM` (a node release without key state answers 404 and is not a source). A record the node shows
+above that tip is not compared. A difference is logged and listed in `/health`; the indexer goes on. The node keeps
+no list of earlier commitments, so `records` is compared with nothing. MIT licensed.

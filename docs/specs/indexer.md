@@ -1,6 +1,6 @@
 # Indexer: modules, settings, flows and mechanisms
 
-Status: current, 2026-11-17. Moved from `AGENTS.md` on 2026-11-17, with the corrections that commit names. `AGENTS.md`
+Status: current, 2026-12-06. Moved from `AGENTS.md` on 2026-11-17, with the corrections that commit names. `AGENTS.md`
 keeps each rule and the test that pins it; this file keeps how it works. Change both with the code.
 
 The explorer page has its own file, `docs/specs/explorer.md`. The API as integrators read it is `README.md` "The API".
@@ -15,7 +15,8 @@ or later).
 - `src/config.ts`: `CFG` from env, the only `process.env` reader in `src/`. A numeric knob that is empty, zero,
   negative or not a number falls back to its default (`test/config-knob-positive.test.ts`). Section 2 lists the
   settings.
-- `src/rpc.ts`: the node RPC client (`/tip`, `/block/height/:h`) and multi-backend failover.
+- `src/rpc.ts`: the node RPC client (`/tip`, `/block/height/:h`, and `/key/:addr` for the key check) and multi-backend
+  failover.
   - `selectBackend()` picks the reachable backend with the most cumulative chainwork. It is sticky, with a 3-block
     height hysteresis, plus a work-escape (`CSD_RPC_WORK_ESCAPE`, 20 cycles) so hysteresis cannot pin a same-height
     fork with less chainwork.
@@ -103,6 +104,9 @@ or later).
   csd-codec. `memoByTip` memoizes per tip: the promise is cached before it settles, so concurrent reads share one
   computation, and a rejected one is dropped. The rich list is read once per tip at 500 and each `?limit` slices it
   (`test/analytics-memo.test.ts`).
+- `src/keys.ts`: the key map (section 5, Key map), folded on read from `proposals` rows; `/key/:a` and `/exposure`.
+- `src/keycheck.ts`: the comparison of the key map with the node's `/key`, run by `cli.ts run` between sync passes
+  (section 5, Key map).
 - `src/server.ts`: the Express app and every route. The error wrapper `h()` never leaks a pg DSN, SQL or a path.
   `/address/:a` reads one `address_totals` row, whatever the address holds, since anyone can add outputs to any
   address. The list endpoints (`/address/:a/txs`, `/address/:a/txs/chain/:last`, `/block/:hash/txids`, `/block/:hash/txs`)
@@ -154,7 +158,8 @@ or in Postgres.
 
 `README.md` "Run your own" lists the settings an operator usually sets: `CSD_RPC`, `CSD_INDEX_DB`, `CSD_INDEX_PG`,
 `CSD_INDEX_PG_SCHEMA`, `CSD_INDEX_PG_POOL`, `CSD_INDEX_LISTEN`, `CSD_INDEX_FROM`, `CSD_CONFIRMATIONS_FINAL`,
-`CSD_INDEX_CHECKPOINT_FLOOR` and `CSD_INDEX_CHECKPOINT_FILE` (`test/docs-env.test.ts` checks that table and the Dockerfile against `src/config.ts`). The others `src/config.ts`
+`CSD_INDEX_CHECKPOINT_FLOOR`, `CSD_INDEX_CHECKPOINT_FILE`, `CSD_KEY_RECORDS_FROM`, `CSD_PQ_HEIGHT` and
+`CSD_KEY_CHECK_SECS` (`test/docs-env.test.ts` checks that table and the Dockerfile against `src/config.ts`). The others `src/config.ts`
 reads:
 
 | Setting | Default | Meaning |
@@ -174,6 +179,7 @@ reads:
 | `CSD_INDEX_MAX_WS` | 500 | WS client cap |
 | `CSD_INDEX_MAX_SUB` | 1000 | subscription keys per WS client and category |
 | `CSD_INDEX_MAX_SSE_BUFFER` | 4194304 | bytes of outbound buffer per SSE or WS connection |
+| `CSD_KEY_CHECK_SECS` | 600 | seconds between two runs of the key check (in `run`) |
 | `CSD_CONFIRMATIONS_DISPLAY` | 3 | read, consulted by nothing |
 | `CSD_INDEX_BATCH` | 200 | read, consulted by nothing |
 
@@ -229,9 +235,10 @@ The endpoint list for integrators is `README.md` "The API"; keep it in step with
   that comparison only);
   `/address/:a/reputation` (aggregates over the newest 200
   attestations; past that `truncated: true` and a `note` naming the window; `test/reputation-window.test.ts`);
-  `/analytics/*`.
+  `/analytics/*`; `/key/:a` and `/exposure` (section 5, Key map).
 - `/health`: version, backend, indexed_height, chainwork, stale; counts memoized per tip; `checkpoint_floor`;
-  `authorHold`, the block the last sync pass held (section 5, Authors; `test/author-hold.test.ts`);
+  `authorHold`, the block the last sync pass held (section 5, Authors; `test/author-hold.test.ts`); `key_records_from`,
+  `pq_height` and `keyCheck` (section 5, Key map);
   `build.commit`, the HEAD read once at start through `git -c safe.directory=<tree>`, since the user the process runs
   as may not own the checkout, and "unknown" on any failure (`test/health.test.ts`).
 - SSE `/stream/*`, WS `/ws`.
@@ -316,9 +323,36 @@ reads TEXT back only up to it; U+0001 stands in for U+0000 because JSON refuses 
 
 Determinism deps. csd-codec, csd-crypto and csd-light are exact-pinned in `package.json`, no carets (a CI step, run by
 `test/ci-workflow.test.ts`). csd-light is the ecosystem-pinned source of the ROUTE-1 checks (`tipHeaderPowOk`,
-`contenderPlausible`) and of the LWMA window they anchor on (`expectedBitsFromWindow`). A floated version is a
+`contenderPlausible`), of the LWMA window they anchor on (`expectedBitsFromWindow`) and of the key record fold
+(`applyKeyRecords`, `keyRecordCommitment`). A floated version is a
 determinism fork seam across the ecosystem. A dep bump must also move `version`, so one version string never denotes
 two determinism-dep sets.
+
+Key map. A key record is a Propose in csd-codec's `KEY_RECORD_DOMAIN` whose text is exactly `KEY_RECORD_URI` and whose
+expiry fits 32 bits (csd-light `keyRecordCommitment`); its author is the row's `proposer`, the owner of the coin input 0
+spends (Authors, above), and its place is its height and its `txs.pos`. `src/keys.ts` reads the rows of the domain in
+chain order, leaves out a row with no author, and folds them with csd-light's `applyKeyRecords` under `CFG.keyRules`
+(K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, parsed and checked against the fold's own rule check at start;
+a value that is not a height or a pair no node build can have stops the start). Nothing is stored apart from the rows,
+so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives, and no migration exists.
+The fold is applied per author, one record at a time, which equals one fold over every row because the rule reads and
+writes only the author's entry; a record `binds` when its step changed the author's binding, and the commitments an
+address has had are its records that bind. The fold takes a transaction and reads only its payload and its txid; the
+index holds no transaction bytes, so the fold gets a transaction built from the payload alone and a binding's txid is
+the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases through `rpc.blockByHeight`,
+`writeBlock` and the fold, and the refused rule pairs through a start; `test/key-map.test.ts` runs a chain through
+`syncOnce`, the routes, a reorganization and `/exposure`; `test/key-map-floor.test.ts` a record with no author.
+
+The key check (`src/keycheck.ts`) reads the node's `/tip`, folds the map at the index's tip in one snapshot, and goes on
+only when the two tips are one block. It asks `/key/<addr>` for every address with a key record, in the order of its
+first record, and for `KEY_CHECK_SAMPLE` (16) other addresses of `address_totals` drawn at random, then reads `/tip`
+again. It compares nothing when: the tips differ before or after; an answer is a 404 or names no `key_records_from`
+(a node release without key state, which is not a source); `key_records_from` differs from K; an answer names a tip
+other than the index's; or the node does not answer. A binding the node shows above the tip is in a block it has not
+settled and is not compared. Each disagreement (`{ address, index, node }`) is logged and listed in `/health`
+`keyCheck.compared`, which a later run that compares nothing leaves in place; the indexer never stops on it, so a
+disagreement is the watchdog's to read. The node keeps no earlier commitments, so the list stays the indexer's alone
+(`test/key-check.test.ts`).
 
 sqlite dbTx isolation. BEGIN..COMMIT atomicity against HTTP readers holds only because every await inside a dbTx
 callback is a store call (a microtask), so the event loop never runs a reader between BEGIN and COMMIT on the shared
@@ -329,8 +363,8 @@ COMMIT by hand.
 
 - `npm test` globs `test/*.test.ts`. Suites include indexer (reorg unwind and replay, incident regression),
   checkpoint-floor, rpc-failover, dbtx-isolation, analytics, analytics-lockstep (pins the codec's emission values, so a
-  bad codec bump fails loudly here), analytics-memo, author-hold, decode, health, miner-column, pagination, reorg-e2e
-  and stream. The random walks of `test/address-totals.test.ts` and `test/coinbase-totals.test.ts` write hostile
+  bad codec bump fails loudly here), analytics-memo, author-hold, decode, health, key-map, key-map-vectors,
+  key-check, miner-column, pagination, reorg-e2e and stream. The random walks of `test/address-totals.test.ts` and `test/coinbase-totals.test.ts` write hostile
   shapes; `test/_held.ts` drops a transaction `writeBlock` holds and checks that the refused write changed no row.
 - `test/explorer-browser.test.ts` runs the explorer in Chromium as the front door serves it (nonce CSP, every read
   stubbed, `/api/market` fresh, stale and 503). playwright-core is an exact-pinned devDependency; CI's sqlite job

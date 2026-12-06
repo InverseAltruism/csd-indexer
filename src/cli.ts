@@ -3,8 +3,10 @@
 import { syncOnce, indexedHeight } from "./indexer.js";
 import { checkpoint } from "./db.js";
 import { CFG, host, port } from "./config.js";
+import { checkKeysOnce } from "./keycheck.js";
 
 async function indexLoop(forever: boolean): Promise<void> {
+  let keyCheckDue = 0;
   for (;;) {
     try {
       const r = await syncOnce();
@@ -15,6 +17,8 @@ async function indexLoop(forever: boolean): Promise<void> {
       console.error(`[index] ${(e as Error).message}`);
     }
     if (!forever) return;
+    // Between passes, so the index does not move under the comparison (src/keycheck.ts), which catches its own errors.
+    if (Date.now() >= keyCheckDue) { await checkKeysOnce(); keyCheckDue = Date.now() + CFG.keyCheckSecs * 1000; }
     await new Promise((r) => setTimeout(r, CFG.pollSecs * 1000));
   }
 }

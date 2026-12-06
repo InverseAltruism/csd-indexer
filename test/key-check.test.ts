@@ -1,0 +1,145 @@
+// The key map against the node's /key (src/keycheck.ts), with a mock node that answers /key in the shape of upstream's
+// node since 42fff31. An agreeing node at the index's tip compares every address with a key record and a sample of the
+// rest; a disagreement is served in /health and the index goes on; a record above the node's tip is not compared; a
+// node that is not a source (404, or no key_records_from), counts from another K, or sits at another tip, or moves
+// during the run, compares nothing.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { tmpDb } from "./_tmpdb.js";
+import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
+
+type Binding = { commitment: string; txid: string; height: number };
+let CHAIN: Blk[] = [];
+// What the mock node answers for /key/<addr>: by default the binding NODE_KEYS holds, at the tip of CHAIN.
+let NODE_KEYS = new Map<string, Binding>();
+let KEY_ROUTE: (addr: string) => { status: number; body: unknown } = (addr) => ({ status: 200, body: nodeAnswer(addr) });
+let ON_KEY: (() => void) | null = null;   // run at each /key request, before it is answered
+const keyPaths: string[] = [];
+function nodeAnswer(addr: string, over: Record<string, unknown> = {}) {
+  const t = CHAIN[CHAIN.length - 1]!;
+  return { ok: true, address: addr, tip: t.hash, tip_height: t.height, key_records_from: 2, key: NODE_KEYS.get(addr) ?? null, pending: null, ...over };
+}
+const node = await mockNode(() => CHAIN, (url) => {
+  const m = /^\/key\/(0x[0-9a-f]{40})$/.exec(url);
+  if (!m) return undefined;
+  keyPaths.push(m[1]!);
+  ON_KEY?.();
+  return KEY_ROUTE(m[1]!);
+});
+process.env.CSD_RPC = node.url;
+process.env.CSD_INDEX_DB = tmpDb("key-check");
+process.env.CSD_INDEX_PG_SCHEMA = "t_key_check";
+process.env.CSD_INDEX_FROM = "0";
+process.env.CSD_KEY_RECORDS_FROM = "2";
+
+const { syncOnce, indexedHeight } = await import("../src/indexer.js");
+const { resetStoreForTests, closeDb } = await import("../src/db.js");
+const { checkKeysOnce, KEY_CHECK_SAMPLE } = await import("../src/keycheck.js");
+const { buildApp } = await import("../src/server.js");
+await resetStoreForTests();
+
+const srv = buildApp().listen(0, "127.0.0.1");
+await new Promise((r) => srv.once("listening", r));
+const keyCheck = async () =>
+  ((await (await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/health`)).json()) as { keyCheck: any }).keyCheck;
+test.after(async () => { srv.close(); node.close(); await closeDb(); });
+
+const A = "0x" + "a1".repeat(20), B = "0x" + "b2".repeat(20);
+const OTHERS = Array.from({ length: 20 }, (_, i) => "0x" + (i + 16).toString(16).padStart(2, "0").repeat(20));
+const KA = id("key A"), KB = id("key B");
+const genesis: Tx = { txid: id("kc-genesis"), inputs: [], outputs: [A, B, ...OTHERS].map((a) => ({ script_pubkey: a, value: 1000 })) };
+const rec = (tag: string, vout: number, commitment: string): Tx => ({
+  txid: id(tag), inputs: [{ prev_txid: genesis.txid, vout }], outputs: [{ script_pubkey: OTHERS[0]!, value: 1 }],
+  app: { type: "Propose", domain: "csd.key", payload_hash: commitment, uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+});
+const cb = (h: string): Tx => ({ txid: id(`kc-cb-${h}`), inputs: [], outputs: [{ script_pubkey: OTHERS[1]!, value: 50 }] });
+const RA = rec("kc-ra", 0, KA), RB1 = rec("kc-rb1", 1, KB);
+const b0 = block(null, "kc0", [genesis]);
+const b1 = block(b0, "kc1", [cb("1"), RB1]);           // below K: binds nothing
+const b2 = block(b1, "kc2", [cb("2"), RA]);            // at K: binds A
+const BOUND = new Map([[A, { commitment: KA, txid: RA.txid, height: 2 }]]);
+
+test("HAPPY PATH: a node at the index's tip that agrees: every author and a sample compared, no disagreement", async () => {
+  CHAIN = [b0, b1, b2];
+  await syncOnce();
+  assert.equal(await indexedHeight(), 2);
+  assert.equal(await keyCheck(), null, "no run yet");
+  NODE_KEYS = new Map(BOUND);
+  keyPaths.length = 0;
+  await checkKeysOnce();
+  const kc = await keyCheck();
+  assert.equal(kc.skipped, null);
+  assert.equal(kc.compared.at_height, 2);
+  assert.equal(kc.compared.at_hash, b2.hash);
+  assert.deepEqual(kc.compared.disagreements, []);
+  assert.equal(kc.compared.checked, 2 + KEY_CHECK_SAMPLE, "A and B, whose record binds nothing, and the sample");
+  assert.deepEqual(keyPaths.slice(0, 2), [B, A], "the authors in the order of their first record");
+  assert.equal(new Set(keyPaths).size, keyPaths.length);
+});
+
+test("a node that binds otherwise is a disagreement in /health, and the index goes on", async () => {
+  NODE_KEYS = new Map([[A, { commitment: KB, txid: RA.txid, height: 2 }], [B, { commitment: KB, txid: RB1.txid, height: 1 }]]);
+  await checkKeysOnce();
+  const kc = await keyCheck();
+  assert.equal(kc.skipped, null);
+  assert.deepEqual(kc.compared.disagreements, [
+    { address: B, index: null, node: { commitment: KB, txid: RB1.txid, height: 1 } },
+    { address: A, index: BOUND.get(A), node: { commitment: KB, txid: RA.txid, height: 2 } },
+  ]);
+  const b3 = block(b2, "kc3", [cb("3")]);
+  CHAIN = [b0, b1, b2, b3];
+  await syncOnce();
+  assert.equal(await indexedHeight(), 3, "the index is not stopped");
+});
+
+test("a record above the node's tip is in a block it has not settled: not compared, no false alarm", async () => {
+  const tip = CHAIN[CHAIN.length - 1]!.height;
+  NODE_KEYS = new Map([...BOUND, [B, { commitment: KB, txid: id("refused"), height: tip + 1 }]]);
+  await checkKeysOnce();
+  const kc = await keyCheck();
+  assert.equal(kc.skipped, null);
+  assert.deepEqual(kc.compared.disagreements, []);
+  assert.equal(kc.compared.checked, 1 + KEY_CHECK_SAMPLE);
+});
+
+test("a node that is not a source, counts from another K, sits at another tip or moves compares nothing; the last comparison stays", async () => {
+  NODE_KEYS = new Map(BOUND);
+  await checkKeysOnce();
+  const last = (await keyCheck()).compared;
+  assert.deepEqual(last.disagreements, []);
+  const indexed = CHAIN;
+  let grown = false;
+  const grow = () => { if (!grown) { grown = true; CHAIN = [...CHAIN, block(CHAIN[CHAIN.length - 1]!, `kc-moved-${CHAIN.length}`, [cb(`m${CHAIN.length}`)])]; } };
+  const cases: [string, () => void, RegExp][] = [
+    ["404", () => { KEY_ROUTE = () => ({ status: 404, body: {} }); }, /not a source/],
+    ["no key_records_from", () => { KEY_ROUTE = (a) => { const { key_records_from: _k, ...rest } = nodeAnswer(a); return { status: 200, body: rest }; }; }, /not a source/],
+    ["another K", () => { KEY_ROUTE = (a) => ({ status: 200, body: nodeAnswer(a, { key_records_from: 7 }) }); }, /counts key records from 7, the index from 2/],
+    ["a busy node", () => { KEY_ROUTE = () => ({ status: 503, body: { ok: false, err: "busy" } }); }, /answered 503/],
+    ["another tip in the answer", () => { KEY_ROUTE = (a) => ({ status: 200, body: nodeAnswer(a, { tip: id("elsewhere") }) }); }, /moved during the check/],
+    ["the tip moves", () => { ON_KEY = grow; }, /moved during the check/],
+    ["the tip moves under answers that name no tip", () => {
+      ON_KEY = grow;
+      KEY_ROUTE = (a) => { const { tip: _t, tip_height: _h, ...rest } = nodeAnswer(a); return { status: 200, body: rest }; };
+    }, /moved during the check/],
+  ];
+  for (const [name, arrange, why] of cases) {
+    KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr) });
+    ON_KEY = null;
+    grown = false;
+    CHAIN = indexed;
+    arrange();
+    await checkKeysOnce();
+    const kc = await keyCheck();
+    assert.match(kc.skipped ?? "", why, name);
+    assert.deepEqual(kc.compared, last, `${name}: the last comparison is kept`);
+  }
+  ON_KEY = null;
+  KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr) });
+  CHAIN = [...indexed, block(indexed[indexed.length - 1]!, "kc-ahead", [cb("ahead")])];
+  await checkKeysOnce();
+  assert.match((await keyCheck()).skipped ?? "", /the node's tip \d+ is not the index's \d+/, "the node is ahead of the index");
+  await syncOnce();
+  await checkKeysOnce();
+  assert.equal((await keyCheck()).skipped, null, "compared again once the index has the node's tip");
+});
