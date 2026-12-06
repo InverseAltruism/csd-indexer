@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.16
 
 Operator: the first start of this version adds the column `txs.miner` and fills it for every stored coinbase row, in
 one transaction (on Postgres without the statement timeout, as the rest of a start); every later start fills the
