@@ -27,7 +27,7 @@ test("a start height above 0: a txid first held below it is placed at its first 
   assert.deepEqual(await all("SELECT height, pos, txid FROM tx_repeats"), [{ height: 5, pos: 3, txid: A.txid }]);
 });
 
-test("a record spending at input 0 a coin below the start height is stored with no author, and the index goes on", async () => {
+test("with a start above 0, a record spending at input 0 a coin the index does not hold has no author, and the index goes on", async () => {
   // A at height 3 spends P's output 0, made at height 2; D at height 4 spends A's output 0, which the index holds.
   const all = async (sql: string, ...p: unknown[]) => JSON.parse(JSON.stringify(await store().all(sql, ...p)));
   assert.deepEqual(await all("SELECT MAX(height) AS h FROM blocks"), [{ h: 6 }]);

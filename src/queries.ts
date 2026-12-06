@@ -6,7 +6,7 @@
 import { store, joinSum } from "./db.js";
 
 export interface BlockRow { height: number; hash: string; prev: string; merkle: string; time: number; bits: number; nonce: number; version: number; tx_count: number; chainwork: string; }
-export interface TxRow { txid: string; height: number; pos: number; app_type: string; signer: string; fee: number; time: number; n_in: number; n_out: number; coinbase: number; }
+export interface TxRow { txid: string; height: number; pos: number; app_type: string; signer: string | null; fee: number; time: number; n_in: number; n_out: number; coinbase: number; miner: string | null; }
 export interface OutRow { txid: string; vout: number; addr: string; value: number | string; height: number; spent_txid: string | null; spent_height: number | null; }
 
 // Serialize a sats amount: a JS number when it fits exactly, else a decimal string. CSD max supply

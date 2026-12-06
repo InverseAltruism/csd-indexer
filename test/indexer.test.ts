@@ -376,6 +376,24 @@ test("a record whose input 0 carries a 7,889-byte signature area is the coin own
   assert.equal((await authorOf(looksSigned.txid)).proposer, ADDR_A);
 });
 
+test("input 0 decides among inputs of other owners; a missing input 0 holds whatever a later input reads", async () => {
+  const { AuthorHoldError } = await import("../src/indexer.js");
+  const C = "0x" + "c5".repeat(20);
+  await writeBlock(mkBlock(9330, ZERO_PREV, [coinbase("in0-a", ADDR_A)]));
+  await writeBlock(mkBlock(9331, ZERO_PREV, [coinbase("in0-b", ADDR_B)]));
+  // A's coin at input 0, then B's and C's. Taking the last input would name C; any other input, B or C.
+  const three = { ...record("in0-three", "in0-a", "0x", prop("in0-three")),
+    inputs: ["in0-a", "in0-b", "in0-c"].map((t) => ({ prev_txid: txid(t), vout: 0, script_sig: "0x" })) };
+  await writeBlock(mkBlock(9332, ZERO_PREV, [coinbase("in0-c", C), three]));
+  assert.deepEqual(await authorOf(three.txid), { signer: ADDR_A, proposer: ADDR_A, attester: undefined });
+  // input 0's coin is not in the index and input 1's (B's) is: the block holds, it is not B's record
+  const missing = { ...record("in0-missing", "x", "0x", prop("in0-missing")),
+    inputs: [{ prev_txid: txid("in0-never"), vout: 0, script_sig: "0x" }, { prev_txid: txid("in0-b"), vout: 0, script_sig: "0x" }] };
+  const err = await writeBlock(mkBlock(9333, ZERO_PREV, [coinbase("in0-cb", ADDR_A), missing])).then(() => null, (e: unknown) => e);
+  assert.ok(err instanceof AuthorHoldError, "held, not written as input 1's owner's record");
+  assert.deepEqual(err.hold, { height: 9333, txid: missing.txid, reason: "the coin input 0 spends is not in the index" });
+});
+
 test("HAPPY PATH: a real on-chain 99-byte Propose input names the same author as its signature's key", async () => {
   // Input 0 of the cairnx:v1 Propose 0x43e9c34f7c8cead5808ada276835946a9307236c53fe9b932c17219a51c6d2c6 (height 65,507;
   // csd-sdk's GOLDEN_PROPOSE_TX), whose key hashes to REAL_SIGNER; here it spends a coin REAL_SIGNER owns.

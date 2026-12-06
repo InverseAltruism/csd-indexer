@@ -250,11 +250,10 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<W
       const ins = t.inputs ?? [];
       let coin0: { addr: string | null } | undefined;   // the coin input 0 spends, as SQL_LOOKUP read it
       for (const [i, inp] of ins.entries()) {
-        const prev = inp.prev_txid ?? inp.prevTxid;
-        const vout = Number(inp.vout ?? 0);
-        // A coinbase input (an absent prev, or csd-codec's sentinel) spends no coin; skipping it keeps the 2^32-1 vout
-        // away from pg's int4 param inference.
-        if (!prev || isCoinbaseInput({ prevTxid: prev, vout, scriptSig: "" })) continue;
+        // Skipping a coinbase input keeps the 2^32-1 vout away from pg's int4 param inference.
+        const coin = coinOf(inp);
+        if (!coin) continue;
+        const { prev, vout } = coin;
         const prevOut = await d.get<{ addr: string | null; value: number | bigint }>(SQL_LOOKUP, prev, vout);
         if (i === 0) coin0 = prevOut;
         if (prevOut) {
@@ -289,7 +288,7 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<W
       const miner = isCoinbase ? addrFromScriptPubkey(outs[0]?.script_pubkey) ?? null : null;
       const author = isCoinbase ? null : coin0?.addr ?? null;
       const lacking = isCoinbase || author !== null ? null : noAuthorReason(ins[0], coin0);
-      // An index that starts above height 0 holds no coin below its start: a record spending one is stored with no
+      // An index that starts above height 0 holds no coin below its start, so a coin it does not hold gives a record no
       // author, credited to nobody (test/first-occurrence-floor.test.ts). From height 0 every coin a valid block spends is here.
       if (lacking !== null && !(lacking === COIN_NOT_INDEXED && CFG.scanFrom > 0)) throw new AuthorHoldError({ height: blk.height, txid: t.txid, reason: lacking });
       if (author !== null) authors.set(pos, author);
@@ -319,12 +318,18 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<W
   });
 }
 
+/** The coin an input spends, or null for a coinbase input: an absent prev, or csd-codec's exact sentinel. */
+function coinOf(inp: rpc.RpcTxIn): { prev: string; vout: number } | null {
+  const prev = inp.prev_txid ?? inp.prevTxid;
+  const vout = Number(inp.vout ?? 0);
+  return !prev || isCoinbaseInput({ prevTxid: prev, vout, scriptSig: "" }) ? null : { prev, vout };
+}
+
 const COIN_NOT_INDEXED = "the coin input 0 spends is not in the index";
 /** Why a non-coinbase transaction names no author, given its input 0 and the coin SQL_LOOKUP read for it. */
 function noAuthorReason(in0: rpc.RpcTxIn | undefined, coin0: { addr: string | null } | undefined): string {
   if (!in0) return "the transaction has no input";
-  const prev = in0.prev_txid ?? in0.prevTxid;
-  if (!prev || isCoinbaseInput({ prevTxid: prev, vout: Number(in0.vout ?? 0), scriptSig: "" })) return "input 0 spends no coin";
+  if (!coinOf(in0)) return "input 0 spends no coin";
   if (!coin0) return COIN_NOT_INDEXED;
   return "the coin input 0 spends pays no address";
 }

@@ -116,8 +116,8 @@ is a narrative in `docs/incidents/README.md`.
 - Authors from the coin: a record's author (`signer`, `proposer`, `attester`) is the owner of the coin input 0 spends,
   read from the index's own outputs, whatever the signature area's form; never the key hash in the signature area,
   never output 0's payee. A record whose input 0 coin cannot be read holds its block unwritten and `/health` names it
-  in `authorHold` (the cairn watchdog's interface; keep the name); from a start above 0 a coin below the start gives
-  no author. The coinbase is no record: its output 0's payee is `txs.miner`. `test/indexer.test.ts`,
+  in `authorHold` (the cairn watchdog's interface; keep the name); with a start above 0 any coin the index does not
+  hold gives no author instead. The coinbase is no record: its output 0's payee is `txs.miner`. `test/indexer.test.ts`,
   `test/author-hold.test.ts`, `test/miner-column.test.ts`, `test/first-occurrence-floor.test.ts`.
 - First occurrence: a txid has one row in `txs`, `proposals` and `attestations`, and its outputs one row each, at the
   lowest height and position the indexed chain holds it (csd-sdk `packages/cairnx/CONVENTION.md` section 32). A later

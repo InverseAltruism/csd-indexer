@@ -284,8 +284,9 @@ or a txid's first occurrence still answers), never the key hash in the signature
   that pays no address) makes `writeBlock` throw `AuthorHoldError` inside its transaction, so nothing of the block is
   stored. `syncOnce` stops the pass below that block, keeps `{ height, txid, reason }` for `/health`'s `authorHold`,
   and clears it when a later pass writes a block. From height 0 every coin a valid block spends is in the index, so a
-  hold means the index and the node disagree, and the field is there for a watchdog to alert on. An index that starts above height 0
-  stores a record spending a coin below its start with no author (`test/first-occurrence-floor.test.ts`).
+  hold means the index and the node disagree, and the field is there for a watchdog to alert on. With a start above height 0
+  (`CSD_INDEX_FROM`), any coin the index does not hold gives the record no author instead of a hold, since a coin
+  below the start and a missing one look alike (`test/first-occurrence-floor.test.ts`).
   `test/indexer.test.ts`, `test/author-hold.test.ts`.
 - The coinbase is no record. A coinbase input is csd-codec's exact sentinel (`isCoinbaseInput`); the coinbase is the
   transaction at position 0, and its output 0's payee is its miner, in `txs.miner` (null on every other row), which

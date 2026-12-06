@@ -147,8 +147,9 @@ The extras:
 - `GET /health`: version, backend, indexed height, the indexed tip (`tip_height`, `tip_hash`, `chainwork`, from the
   node's blocks), `node_tip_height` (the node's tip at this process's last sync pass; null in a process that runs no
   sync loop, such as `npm run serve`), `authorHold` (`{ height, txid, reason }` of the block this process's last sync
-  pass did not write because a record in it spends at input 0 a coin the index does not hold, null otherwise and in a
-  process that runs no sync loop), and `stale`; `build`
+  pass did not write because one of its non-coinbase transactions names no author: it has no input, its input 0 is a
+  coinbase input, or the coin input 0 spends is not in the index or pays no address; null otherwise and in a process
+  that runs no sync loop), and `stale`; `build`
   (`commit`, the first 7 characters of the checkout's HEAD this process loaded, or `unknown`, and `startedAt` in
   milliseconds), read once at start, so a pull without a restart shows as a mismatch with the tree; and
   `checkpoint_floor`, the height below which this process does not unwind.
@@ -239,5 +240,5 @@ list and the coinbase totals, and keeps its first spender. With `CSD_INDEX_FROM`
 below that height, so first means first at or above it. SQLite serves tens of readers, not
 hundreds (see SQLite or Postgres above). `/analytics/miners` credits a block to the address its coinbase's first
 output pays, which the miner chooses: the shares are a display figure, not proof of who mined. A record's author is
-read from the indexer's own outputs, so an index that starts above height 0 stores a record spending a coin below its
-start with no author. MIT licensed.
+read from the indexer's own outputs, so with `CSD_INDEX_FROM` above 0 any coin the index does not hold gives a record
+no author (it cannot tell a coin below its start from a missing one); from 0 such a record holds the index. MIT licensed.
