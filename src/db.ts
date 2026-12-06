@@ -86,6 +86,19 @@ const UTXO_STATS_EMPTY = `SELECT 1 FROM pg_statistic_ext s WHERE s.stxname = '${
 // An INTEGER column (txs.pos, outputs.vout) is 4 bytes on Postgres, where a larger bind fails the statement; SQLite's
 // INTEGER is 8 bytes. A route refuses a cursor value above this instead of answering 500 on one backend only.
 export const PG_INTEGER_MAX = 2 ** 31 - 1;
+// txs.miner is a coinbase row's payee, its output 0's address (indexer.ts writeBlock), and null on every other row. A
+// database created before the column gets it at its next start, and every start gives each coinbase row without a
+// miner (written before the column, or by an older version since) its miner and signer from its output 0, as writeBlock
+// writes them, so the rows equal a fresh index's (test/miner-column.test.ts).
+// A start asks before it adds the column: SQLite has no IF NOT EXISTS on ADD COLUMN, and on Postgres the ALTER would
+// take txs's ACCESS EXCLUSIVE lock at every start.
+const MINER_COLUMN = "ALTER TABLE txs ADD COLUMN miner TEXT";
+const MINER_PRESENT: Record<Store["backend"], string> = {
+  sqlite: "SELECT 1 AS present FROM pragma_table_info('txs') WHERE name = 'miner'",
+  postgres: "SELECT 1 AS present FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'txs' AND column_name = 'miner'",
+};
+const OUTPUT0_ADDR = "(SELECT o.addr FROM outputs o WHERE o.txid = txs.txid AND o.vout = 0)";
+const MINER_FILL = `UPDATE txs SET miner = ${OUTPUT0_ADDR}, signer = ${OUTPUT0_ADDR} WHERE coinbase = 1 AND miner IS NULL`;
 // blocks.version is BIGINT (u32 in the codec; int4 overflowed on pg and wedged writeBlock). A Postgres
 // database created before 0.2.11 needs `ALTER TABLE blocks ALTER COLUMN version TYPE BIGINT` once:
 // CREATE TABLE IF NOT EXISTS does not alter an existing table. sqlite INTEGER is already 64-bit.
@@ -100,7 +113,8 @@ const DDL = `
   );
   CREATE TABLE IF NOT EXISTS txs (
     txid TEXT PRIMARY KEY, height BIGINT NOT NULL, pos INTEGER NOT NULL,
-    app_type TEXT, signer TEXT, fee BIGINT, time BIGINT, n_in INTEGER, n_out INTEGER, coinbase INTEGER DEFAULT 0
+    app_type TEXT, signer TEXT, fee BIGINT, time BIGINT, n_in INTEGER, n_out INTEGER, coinbase INTEGER DEFAULT 0,
+    miner TEXT
   );
   CREATE TABLE IF NOT EXISTS outputs (
     txid TEXT NOT NULL, vout INTEGER NOT NULL, addr TEXT, value BIGINT,
@@ -226,6 +240,8 @@ class SqliteStore implements Store {
     this.d.exec(DDL);
     this.d.exec("BEGIN IMMEDIATE");
     try {
+      if (!this.d.prepare(MINER_PRESENT.sqlite).get()) this.d.exec(MINER_COLUMN);
+      this.d.exec(MINER_FILL);
       for (const q of totalsRebuildSql(this.backend)) this.d.exec(q);
       this.d.exec("COMMIT");
     } catch (e) { try { this.d.exec("ROLLBACK"); } catch { /* already rolled back */ } throw e; }
@@ -406,6 +422,8 @@ class PgStore implements Store {
       await c.query(`CREATE SCHEMA IF NOT EXISTS ${this.schemaSafe}`);
       await c.query(`SET search_path TO ${this.schemaSafe}`);
       await bootTx(c, schemaSql(this.backend), broken);
+      const addColumn = (await c.query(MINER_PRESENT.postgres)).rowCount ? [] : [MINER_COLUMN];
+      await bootTx(c, [...addColumn, MINER_FILL], broken);
       if ((await c.query(UTXO_STATS_EMPTY)).rowCount) await bootTx(c, ["ANALYZE outputs"], broken);
       await bootTx(c, totalsRebuildSql(this.backend), broken);
     });

@@ -114,9 +114,9 @@ async function minersImpl(window: string): Promise<unknown> {
   const from = span ? Math.max(0, Number(tip.height) - span) : 0;
 
   const rows = await store().all<{ addr: string; blocks: number | bigint; last_height: number | bigint; last_time: number | bigint }>(`
-    SELECT signer AS addr, COUNT(*) AS blocks, MAX(height) AS last_height, MAX(time) AS last_time
+    SELECT miner AS addr, COUNT(*) AS blocks, MAX(height) AS last_height, MAX(time) AS last_time
     FROM txs WHERE coinbase=1 AND height > ? AND height <= ?
-    GROUP BY signer ORDER BY blocks DESC, addr ASC
+    GROUP BY miner ORDER BY blocks DESC, addr ASC
   `, from, tip.height);
 
   const total = rows.reduce((s, r) => s + Number(r.blocks), 0);

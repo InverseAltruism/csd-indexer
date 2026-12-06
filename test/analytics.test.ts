@@ -44,7 +44,7 @@ const id = (n: number) => "0x" + n.toString(16).padStart(64, "0");
 // chainwork grows 1000/block → over 9 intervals (1080s): Δwork 9000 → hashrate 9000/1080 = 8.333…
 const s = store();
 const SQL_BLOCK = "INSERT INTO blocks(height,hash,prev,merkle,time,bits,nonce,version,tx_count,chainwork,orphaned) VALUES (?,?,?,?,?,?,?,?,?,?,0)";
-const SQL_TX = "INSERT INTO txs(txid,height,pos,app_type,signer,fee,time,n_in,n_out,coinbase) VALUES (?,?,?,?,?,?,?,?,?,?)";
+const SQL_TX = "INSERT INTO txs(txid,height,pos,app_type,signer,fee,time,n_in,n_out,coinbase,miner) VALUES (?,?,?,?,?,?,?,?,?,?,?)";
 const SQL_OUT = "INSERT INTO outputs(txid,vout,addr,value,height,spent_txid,spent_height) VALUES (?,?,?,?,?,?,?)";
 
 const REWARD = 5_000_000_000;
@@ -55,22 +55,22 @@ for (let h = 1; h <= 10; h++) {
   const fees = h === 5 ? 25_000_000 : 0; // block 5 carries a propose paying fees to its miner
   await s.run(SQL_BLOCK, h, id(1000 + h), id(999 + h), id(2000 + h), 1_700_000_000 + h * 120, 0x1e00ffff, h, 1, fees ? 2 : 1, String(h * 1000));
   const cbid = id(++txn);
-  await s.run(SQL_TX, cbid, h, 0, "Coinbase", m, 0, 1_700_000_000 + h * 120, 1, 1, 1);
+  await s.run(SQL_TX, cbid, h, 0, "Coinbase", m, 0, 1_700_000_000 + h * 120, 1, 1, 1, m);
   await s.run(SQL_OUT, cbid, 0, m, REWARD + fees, h, null, null);
   if (fees) {
     const pid = id(++txn);
-    await s.run(SQL_TX, pid, h, 1, "Propose", A, fees, 1_700_000_000 + h * 120, 1, 1, 0);
+    await s.run(SQL_TX, pid, h, 1, "Propose", A, fees, 1_700_000_000 + h * 120, 1, 1, 0, null);
     await s.run(SQL_OUT, pid, 0, A, 100, h, null, null); // change
   }
 }
 // A spends one of its coinbases away to C (tests rich-list spent exclusion)
 const spendId = id(++txn);
-await s.run(SQL_TX, spendId, 10, 1, "Transfer", A, 0, 1_700_000_000 + 1200, 1, 1, 0);
+await s.run(SQL_TX, spendId, 10, 1, "Transfer", A, 0, 1_700_000_000 + 1200, 1, 1, 0, null);
 await s.run("UPDATE outputs SET spent_txid=?, spent_height=10 WHERE txid=? AND vout=0", spendId, id(1)); // block-1 coinbase spent
 await s.run(SQL_OUT, spendId, 0, C, REWARD, 10, null, null);
 // C burns part of what it received: BURN to the zero address, the rest back to C
 const burnId = id(++txn);
-await s.run(SQL_TX, burnId, 10, 2, "Transfer", C, 0, 1_700_000_000 + 1200, 1, 2, 0);
+await s.run(SQL_TX, burnId, 10, 2, "Transfer", C, 0, 1_700_000_000 + 1200, 1, 2, 0, null);
 await s.run("UPDATE outputs SET spent_txid=?, spent_height=10 WHERE txid=? AND vout=0", burnId, spendId);
 await s.run(SQL_OUT, burnId, 0, ZERO, BURN, 10, null, null);
 await s.run(SQL_OUT, burnId, 1, C, REWARD - BURN, 10, null, null);

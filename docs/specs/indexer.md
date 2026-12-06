@@ -88,11 +88,12 @@ or later).
     timeout; a start waits `busy_timeout` (5 s) for another process's write lock and fails with "database is locked",
     and the next `store()` opens it again (`test/boot-rebuild-timeout.test.ts`).
 - `src/indexer.ts`: the sync engine. `syncOnce()` (chainwork regression guard, then `reconcileTipWindow`, then the
-  forward scan), `writeBlock()` (one db transaction per block, self-clearing per height), `unwindAbove()` (reorg
-  undo), `findReorgAncestor()`. The anti-wedge parsers `safeValue`, `safeEpoch` and `clampInt`.
-- `src/decode.ts`: the signer address from a scriptSig and the address from a script_pubkey (both csd-crypto's,
-  re-exported), tx classification (Coinbase, Propose, Attest, Transfer), and `storableText`, the stored form of a
-  Propose's domain and uri.
+  forward scan), `writeBlock()` (one db transaction per block, self-clearing per height; each record's author and
+  each coinbase's miner, section 5), `unwindAbove()` (reorg undo), `findReorgAncestor()`. The anti-wedge parsers
+  `safeValue`, `safeEpoch` and `clampInt`.
+- `src/decode.ts`: the address from a script_pubkey (csd-crypto's, re-exported), tx classification (Coinbase,
+  Propose, Attest, Transfer), and `storableText`, the stored form of a Propose's domain and uri. Nothing reads a
+  signature area.
 - `src/merkle.ts`: Electrum-format merkle proofs built with csd-codec's `merkleBranch` (the same function the L0 light
   client folds). It returns the PoW-committed header root, never a self-recomputed one: a block stored without a
   header root gives no proof (`test/indexer.test.ts`).
@@ -230,6 +231,7 @@ The endpoint list for integrators is `README.md` "The API"; keep it in step with
   attestations; past that `truncated: true` and a `note` naming the window; `test/reputation-window.test.ts`);
   `/analytics/*`.
 - `/health`: version, backend, indexed_height, chainwork, stale; counts memoized per tip; `checkpoint_floor`;
+  `authorHold`, the block the last sync pass held (section 5, Authors; `test/author-hold.test.ts`);
   `build.commit`, the HEAD read once at start through `git -c safe.directory=<tree>`, since the user the process runs
   as may not own the checkout, and "unknown" on any failure (`test/health.test.ts`).
 - SSE `/stream/*`, WS `/ws`.
@@ -273,6 +275,25 @@ M4).
 - An output a later occurrence creates again stays one row in its first state, so balances, the UTXO list and
   `coinbase_totals` count it once (`test/first-occurrence.test.ts`, `test/first-occurrence-floor.test.ts`).
 
+Authors. A record's author (`txs.signer`, `proposals.proposer`, `attestations.attester`) is the owner of the coin input
+0 spends, whatever the signature area's form: the node validated the block, so the coin decides. `writeBlock` reads
+that coin from the index's own `outputs` (the same lookup the fee uses, with no unspent filter, so a coin spent before
+or a txid's first occurrence still answers), never the key hash in the signature area and never output 0's payee.
+
+- A record whose input 0 coin cannot be read (no input, a coinbase input, a coin the index does not hold, a coin
+  that pays no address) makes `writeBlock` throw `AuthorHoldError` inside its transaction, so nothing of the block is
+  stored. `syncOnce` stops the pass below that block, keeps `{ height, txid, reason }` for `/health`'s `authorHold`,
+  and clears it when a later pass writes a block. From height 0 every coin a valid block spends is in the index, so a
+  hold means the index and the node disagree, and the field is there for a watchdog to alert on. An index that starts above height 0
+  stores a record spending a coin below its start with no author (`test/first-occurrence-floor.test.ts`).
+  `test/indexer.test.ts`, `test/author-hold.test.ts`.
+- The coinbase is no record. A coinbase input is csd-codec's exact sentinel (`isCoinbaseInput`); the coinbase is the
+  transaction at position 0, and its output 0's payee is its miner, in `txs.miner` (null on every other row), which
+  `/analytics/miners` groups by. Its `signer` repeats the miner for readers that predate the field. A start adds the
+  column to a database without it and gives each coinbase row without a miner its miner and signer from its output 0
+  (`test/miner-column.test.ts`).
+- The event stream's attestation carries the attester `writeBlock` stored for it.
+
 Derived totals. `coinbase_totals` and `address_totals` are the two tables whose rows carry no `height`. They are
 rebuilt from the rows at every boot (on Postgres in one transaction without the 30 s statement timeout,
 `test/boot-rebuild-timeout.test.ts`) and kept equal to their aggregate inside every `writeBlock` and `unwindAbove`
@@ -307,7 +328,9 @@ COMMIT by hand.
 
 - `npm test` globs `test/*.test.ts`. Suites include indexer (reorg unwind and replay, incident regression),
   checkpoint-floor, rpc-failover, dbtx-isolation, analytics, analytics-lockstep (pins the codec's emission values, so a
-  bad codec bump fails loudly here), analytics-memo, decode, health, pagination, reorg-e2e and stream.
+  bad codec bump fails loudly here), analytics-memo, author-hold, decode, health, miner-column, pagination, reorg-e2e
+  and stream. The random walks of `test/address-totals.test.ts` and `test/coinbase-totals.test.ts` write hostile
+  shapes; `test/_held.ts` drops a transaction `writeBlock` holds and checks that the refused write changed no row.
 - `test/explorer-browser.test.ts` runs the explorer in Chromium as the front door serves it (nonce CSP, every read
   stubbed, `/api/market` fresh, stale and 503). playwright-core is an exact-pinned devDependency; CI's sqlite job
   installs the headless shell it names (`npx playwright-core install --with-deps chromium-headless-shell`) and sets

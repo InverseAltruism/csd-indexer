@@ -691,6 +691,10 @@ const addrLinkG=(a,asAddress=false)=>{
   const lbl=labelOf(a);
   return `<a class="mono addrl" data-name-addr="${esc(a)}"${asAddress?' data-named="1"':''} href="#/address/${esc(a)}">${addrGroups(a)}</a>`+(lbl?`<span class="chip">${esc(lbl)}</span>`:'');
 };
+// who wrote a transaction, lowercase: the indexer's signer, the owner of the coin its input 0 spends. A coinbase spends no
+// coin and has no writer; its payee is its miner (tx.miner, which an indexer before the field lacks: its coinbase signer
+// is the payee, and a pull serves this page before the restart).
+const writerOf=(tx)=>tx.coinbase?'':(tx.signer||'').toLowerCase();
 // ── reverse name resolution (DISPLAY ONLY; front-door only: needs the CairnX sibling proxy) ──
 // addr(lowercase) → primary .csd name | null, batched against /cairnx/primaries (cap 64/req) and
 // memoized for the session. Standalone (no SIB.cairnx) stays hex (graceful degradation). This is a
@@ -941,7 +945,7 @@ function describeOfferAttest(tx,app,pidHex,rec,verdict){
   const score=app.score;
   if(score!==0&&!(app.confidence===1000000&&rec)&&!(offer&&(score===50||score===100)))
     return `${kind('Record')}<span class="what">Attested</span> score ${esc(score)} on ${off}`;
-  const me=(tx.signer||'').toLowerCase();
+  const me=writerOf(tx);
   const paid=sumValues((tx.outputs||[]).filter(o=>(o.addr||'').toLowerCase()!==me));
   const what=offer?(rec.give&&rec.give.name?`name <b>${esc(rec.give.name)}.csd</b>`:`<b>${esc(rec.give&&rec.give.ticker)}</b>`):'';
   let body;
@@ -956,9 +960,9 @@ function describeOfferAttest(tx,app,pidHex,rec,verdict){
     :`${kind('Market')}<span class="what">Fill request on ${what}</span>: paid <b>${fmtCSD(paid)}</b>, offer ${off}`;
   return cxVerdict(body,verdict);
 }
-// payment flow of a tx, from the signer's perspective (single-signer chain: signer pays all inputs)
+// payment flow of a tx, from its writer's perspective (the writer pays all inputs)
 function flowHtml(tx){
-  const me=(tx.signer||'').toLowerCase();
+  const me=writerOf(tx);
   const outs=(tx.outputs||[]).filter(o=>(o.addr||'').toLowerCase()!==me);
   const toOthers=sumValues(outs), change=sumValues((tx.outputs||[]).filter(o=>(o.addr||'').toLowerCase()===me));
   const parts=[];
@@ -1407,7 +1411,7 @@ async function txPage(v,id){
       <div>block</div><div class="v">${link('/block/'+tx.height,fmtInt(tx.height))} ${status?`<span class="dim">· ${fmtInt(status.confirmations)} ${status.confirmations===1?'confirmation':'confirmations'}</span> ${status.final?`<span class="badge ok">${ICON.check}Final</span>`:'<span class="badge pend">Maturing</span>'}`:''}</div>
       <div>time</div><div class="v" id="txtime"><span class="dim">…</span></div>
       <div>position</div><div class="v">${esc(tx.pos)}</div>
-      <div>signer</div><div class="v">${addrLinkG(tx.signer)}</div>
+      ${tx.coinbase?`<div>miner</div><div class="v">${addrLinkG(tx.miner??tx.signer)}</div>`:`<div>from</div><div class="v">${addrLinkG(tx.signer)}</div>`}
       <div>fee</div><div class="v">${fmtCSD(tx.fee)}</div>
       <div>inputs / outputs</div><div class="v">${esc(tx.n_in)} / ${esc(tx.n_out)}</div>
     </div></div>`);
@@ -1445,7 +1449,7 @@ async function txPage(v,id){
       else line=`${kind('Record')}<span class="what">Attestation</span>`;
     } else if(tx.coinbase){ line=`${kind('CSD')}<span class="what">Block reward</span>: new CSD minted to the miner`; }
     else {
-      const me=(tx.signer||'').toLowerCase();
+      const me=writerOf(tx);
       const outs=(tx.outputs||[]).filter(o=>(o.addr||'').toLowerCase()!==me);
       line=`${kind('CSD')}<span class="what">${addrLink(tx.signer)} sent CSD</span>${outs.length===1?` to ${addrLink(outs[0].addr)}`:` to ${outs.length} recipients`}`;
     }
@@ -1550,10 +1554,10 @@ async function addrPage(v,a){
     try{
       // rows carry outputs inline (indexer >= 0.2.5): no per-row /tx refetch; older responses fall back to one fetch
       const full=(t&&Array.isArray(t.outputs))?t:await j('/tx/'+t.txid);
-      // direction: outputs to me − (if I signed: everything I paid)
+      // direction: outputs to me − (if I wrote it: everything I paid)
       const recv=sumValues((full.outputs||[]).filter(o=>(o.addr||'').toLowerCase()===me));
       let delta;
-      if((full.signer||'').toLowerCase()===me){
+      if(writerOf(full)===me){
         const out=sumValues((full.outputs||[]).filter(o=>(o.addr||'').toLowerCase()!==me));
         delta=-(out+BigInt(full.fee??0));
       } else delta=recv;

@@ -14,7 +14,7 @@ const MINER = "0x" + "a1".repeat(20);
 const OTHER_MINER = "0x" + "b2".repeat(20);
 const PAYEE = "0x" + "c3".repeat(20);
 const UNKNOWN = "0x" + "d4".repeat(20);
-// tag -> [coinbase outputs]; a "pay" block adds a transfer from the previous coinbase to PAYEE
+// tag -> [coinbase outputs]; an "o1" block adds a transfer to PAYEE from the coinbase of the block before it
 const SPEC: Record<string, { to: string; v: number }[]> = {
   g: [{ to: OTHER_MINER, v: 1000 }],
   m1: [{ to: MINER, v: 5000 }],
@@ -29,7 +29,7 @@ function buildChain(tags: string[]): B[] {
   let prev = h32("genesis");
   return tags.map((tag, height) => {
     const txs: unknown[] = [{ txid: h32(`cb-${tag}`), inputs: [], outputs: SPEC[tag]!.map((o) => ({ script_pubkey: o.to, value: o.v })) }];
-    if (tag === "o1") txs.push({ txid: h32("pay"), inputs: [{ prev_txid: h32("cb-m1"), vout: 0 }], outputs: [{ script_pubkey: PAYEE, value: 4900 }] });
+    if (tag === "o1") txs.push({ txid: h32("pay"), inputs: [{ prev_txid: h32(`cb-${tags[height - 1]}`), vout: 0 }], outputs: [{ script_pubkey: PAYEE, value: 4900 }] });
     const b = { hash: h32(`blk-${height}-${tag}`), height, chainwork: String(height * 1000 + EPOCH * 1_000_000_000), header: { bits: 0x1e00ffff, merkle: h32(`mk-${tag}`), nonce: 0, prev, time: 1700000000 + height, version: 1 }, txs };
     prev = b.hash;
     return b;
@@ -72,7 +72,7 @@ test("a miner's coinbase outputs are counted and summed, as of the indexed heigh
   const r = await get(`/address/${MINER.toUpperCase().replace("0X", "0x")}/coinbase`);
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { address: MINER, outputs: 4, value: 16300, indexed_height: 4 });
-  // the miner spent m1's output and received nothing else, so funded equals the coinbase sum in the same encoding
+  // the miner spent m2's output and received nothing else, so funded equals the coinbase sum in the same encoding
   const stats = await get(`/address/${MINER}`);
   assert.equal(stats.body.chain_stats.funded, r.body.value);
 });

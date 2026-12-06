@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, block, coinbase, id, mockNode, repeatChain, spend } from "./_repeat-chain.js";
+import { writeDropping } from "./_held.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -73,7 +74,7 @@ function rng(seed: number) {
   };
 }
 
-type WalkCounts = { compared: number; repeats: number; spent: number; unwinds: number };
+type WalkCounts = { compared: number; repeats: number; spent: number; unwinds: number; held: number };
 async function walk(seed: number, steps: number): Promise<WalkCounts> {
   const r = rng(seed);
   const pick = <T>(xs: T[]): T => xs[Math.floor(r() * xs.length)]!;
@@ -86,26 +87,48 @@ async function walk(seed: number, steps: number): Promise<WalkCounts> {
       value: r() < 0.03 ? 2 ** 52 + Math.floor(r() * 2 ** 52) : 1 + Math.floor(r() * 5_000_000_000),
     });
   };
-  const inputs = (): unknown[] => Array.from({ length: 1 + Math.floor(r() * 3) }, () => {
+  const unknown = () => ({ prev_txid: hex32(9_000_000 + nextId++), vout: 0 });
+  const later = (): unknown => {
     const of = made.length ? pick(made) : null;   // spent before or not, orphaned or not, or unknown
-    return r() < 0.1 || !of ? { prev_txid: hex32(9_000_000 + nextId++), vout: 0 } : { prev_txid: of.txid, vout: Math.floor(r() * of.outputs.length) };
-  });
-  const blk = (height: number): any => {
+    return r() < 0.1 || !of ? unknown() : { prev_txid: of.txid, vout: Math.floor(r() * of.outputs.length) };
+  };
+  // Input 0 spends an address's output the index holds below the block (spent before or not): the drawn one when it is
+  // such, else one picked without a draw, else one the block's first transaction pays. A block holding a transaction
+  // drawn again after its block was orphaned can still name a coin the index lost, and is then not written.
+  const coinBelow = async (inp: any, height: number, head: any): Promise<unknown> => {
+    const held = "SELECT txid, vout FROM outputs WHERE height < ? AND addr IS NOT NULL";
+    if (await store().get(`${held} AND txid = ? AND vout = ?`, height, inp.prev_txid, inp.vout)) return inp;
+    const k = Number((await store().get<{ n: number }>(`SELECT COUNT(*) n FROM (${held}) x`, height))?.n ?? 0);
+    const o = k ? await store().get<{ txid: string; vout: number }>(`${held} ORDER BY txid, vout LIMIT 1 OFFSET ?`, height, nextId % k) : undefined;
+    const own = head.outputs.findIndex((x: any) => x.script_pubkey !== "ff");
+    return o ? { prev_txid: o.txid, vout: Number(o.vout) } : own >= 0 ? { prev_txid: head.txid, vout: own } : inp;
+  };
+  const inputs = async (height: number, head: any): Promise<unknown[]> => {
+    const xs = Array.from({ length: 1 + Math.floor(r() * 3) }, later);
+    xs[0] = await coinBelow(xs[0], height, head);
+    return xs;
+  };
+  const blk = async (height: number): Promise<any> => {
     const txs: any[] = [r() < 0.15 && made.length ? pick(made) : { txid: hex32(nextId++), inputs: [], outputs: outs(1 + Math.floor(r() * 2)) }];
     for (let i = Math.floor(r() * 4); i > 0; i--) {
-      txs.push(r() < 0.12 && made.length ? pick(made) : { txid: hex32(nextId++), inputs: inputs(), outputs: outs(1 + Math.floor(r() * 3)) });
+      txs.push(r() < 0.12 && made.length ? pick(made) : { txid: hex32(nextId++), inputs: await inputs(height, txs[0]), outputs: outs(1 + Math.floor(r() * 3)) });
     }
     if (r() < 0.05) txs.push(txs[txs.length - 1]);   // a txid repeated within the block
-    for (const t of txs) made.push(t);
     return { hash: hex32(1_000_000 + nonce++), height, chainwork: String(height + 1), header: { prev: null, merkle: null, time: 1700000000 + height, bits: 1, nonce, version: 1 }, txs };
   };
-  const n: WalkCounts = { compared: 0, repeats: 0, spent: 0, unwinds: 0 };
+  const n: WalkCounts = { compared: 0, repeats: 0, spent: 0, unwinds: 0, held: 0 };
+  // A held transaction is dropped from its block (test/_held.ts), and only what was written can be drawn again.
+  const write = async (height: number): Promise<void> => {
+    const b = await blk(height);
+    n.held += await writeDropping(b, async () => [await totals(), await store().all("SELECT height, hash FROM blocks ORDER BY height")]);
+    for (const t of b.txs) made.push(t);
+  };
   for (let s = 0; s < steps; s++) {
     const x = r();
     let what: string;
-    if (tip < 0 || x < 0.55) { tip++; await writeBlock(blk(tip)); what = `write ${tip}`; }
-    else if (x < 0.7) { await writeBlock(blk(tip)); what = `tip ${tip} written again`; }
-    else if (x < 0.8) { const h = Math.floor(r() * (tip + 1)); await writeBlock(blk(h)); what = `buried re-write ${h}`; }
+    if (tip < 0 || x < 0.55) { tip++; await write(tip); what = `write ${tip}`; }
+    else if (x < 0.7) { await write(tip); what = `tip ${tip} written again`; }
+    else if (x < 0.8) { const h = Math.floor(r() * (tip + 1)); await write(h); what = `buried re-write ${h}`; }
     else if (x < 0.95) { const a = Math.max(-1, tip - 1 - Math.floor(r() * 4)); await unwindAbove(a); tip = a; what = `unwind to ${a}`; n.unwinds++; }
     else { const a = Math.floor(r() * (tip + 1)) - 1; await unwindAbove(a); tip = a; what = `deep unwind to ${a}`; n.unwinds++; }
     const got = await totals();
@@ -123,7 +146,7 @@ test("address_totals equals the aggregate, and /address/:a 0.3.8's answer, after
     await resetStoreForTests();
     const n = await walk(seed, 150);
     // so a walk that never builds the telling state cannot pass vacuously
-    assert.ok(n.compared >= 100 && n.repeats >= 50 && n.spent >= 50 && n.unwinds >= 20, `seed ${seed}: ${JSON.stringify(n)}`);
+    assert.ok(n.compared >= 100 && n.repeats >= 50 && n.spent >= 50 && n.unwinds >= 20 && n.held >= 1, `seed ${seed}: ${JSON.stringify(n)}`);
   }
 });
 
@@ -164,7 +187,7 @@ test("HAPPY PATH: through syncOnce, a reorg and repeated txids, the table is the
 test("funded and spent past 2^63 stay exact through writes, an unwind and a boot", async () => {
   await resetStoreForTests();
   const MAX = (1n << 63n) - 1n, [A, B] = [ADDRS[4]!, ADDRS[1]!];
-  const fund = { txid: id("max-fund"), inputs: [], outputs: [{ script_pubkey: A, value: MAX.toString() }, { script_pubkey: A, value: MAX.toString() }] };
+  const fund = { txid: id("max-fund"), inputs: [{ prev_txid: coinbase("max").txid, vout: 0 }], outputs: [{ script_pubkey: A, value: MAX.toString() }, { script_pubkey: A, value: MAX.toString() }] };
   const pay = { txid: id("max-pay"), inputs: [{ prev_txid: fund.txid, vout: 1 }], outputs: [{ script_pubkey: B, value: "5" }] };
   const blk = (h: number, txs: unknown[]): any => ({ hash: hex32(600 + h), height: h, chainwork: String(h + 1), header: { prev: null, time: 1700000000 + h, bits: 1, nonce: 0, version: 1 }, txs });
   await writeBlock(blk(0, [coinbase("max"), fund]));   // fund at position 1: its outputs are no coinbase outputs

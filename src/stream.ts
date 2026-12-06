@@ -89,7 +89,7 @@ function matches(sub: Sub, e: IndexEvent): boolean {
   // `return sub.all` here, dead since sub.all is already false at this point; made explicit.)
   if (e.kind === "block") return false;
   if (e.kind === "proposal") return sub.domains.has(e.domain);
-  if (e.kind === "attestation") return sub.proposals.has(e.proposal_id) || sub.addresses.has(e.attester.toLowerCase());
+  if (e.kind === "attestation") return sub.proposals.has(e.proposal_id) || (e.attester !== null && sub.addresses.has(e.attester.toLowerCase()));
   return false;
 }
 

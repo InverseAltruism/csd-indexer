@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { tmpDb } from "./_tmpdb.js";
+import { writeDropping } from "./_held.js";
 
 process.env.CSD_INDEX_DB = tmpDb("cbtotals");
 process.env.CSD_INDEX_PG_SCHEMA = "t_coinbase_totals";
@@ -68,11 +69,13 @@ async function walk(seed: number, steps: number): Promise<number> {
     return { hash: hex32(1_000_000 + nonce++), height, chainwork: String(height + 1), header: { prev: null, merkle: null, time: 1700000000 + height, bits: 0x1e00ffff, nonce, version: 1 }, txs };
   };
   let compared = 0;
+  // A non-coinbase tx spends a coinbase that may be orphaned; one whose input 0 coin is gone is dropped (test/_held.ts).
+  const write = (b: any) => writeDropping(b, async () => [await totals(), await store().all("SELECT height, hash FROM blocks ORDER BY height")]);
   for (let s = 0; s < steps; s++) {
     const x = r();
     let what: string;
-    if (tip < 0 || x < 0.55) { tip++; await writeBlock(block(tip)); what = `write ${tip}`; }
-    else if (x < 0.8) { const h = Math.floor(r() * (tip + 1)); await writeBlock(block(h)); what = `rewrite ${h}`; }
+    if (tip < 0 || x < 0.55) { tip++; await write(block(tip)); what = `write ${tip}`; }
+    else if (x < 0.8) { const h = Math.floor(r() * (tip + 1)); await write(block(h)); what = `rewrite ${h}`; }
     else if (x < 0.95) { const a = Math.max(-1, tip - 1 - Math.floor(r() * 4)); await unwindAbove(a); tip = a; what = `unwind to ${a}`; }
     else { const a = Math.floor(r() * (tip + 1)) - 1; await unwindAbove(a); tip = a; what = `deep unwind to ${a}`; }
     const got = await totals();
