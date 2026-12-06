@@ -46,7 +46,7 @@ function blk(height: number, tag: string, prev: string, work: string): B {
         inputs: [{ prev_txid: REAL.coinbasePrev, vout: REAL.coinbaseVout, script_sig: REAL.scriptSig, script_sig_text: null }],
         outputs: [{ script_pubkey: REAL.scriptPubkey, value: REAL.value }] },
       { txid: h32(`prop-${tag}`), version: 1, locktime: 0,
-        inputs: [{ prev_txid: h32("cb-g"), vout: 0, script_sig: REAL.scriptSig, script_sig_text: null }],
+        inputs: [{ prev_txid: h32(`cb-${tag}`), vout: 0, script_sig: REAL.scriptSig, script_sig_text: null }],   // its own block's coinbase
         outputs: [{ script_pubkey: "0x" + "c3".repeat(20), value: 1 }],
         app: { type: "Propose", domain: `dom-${tag}`, payload_hash: h32("ph"), uri: "u", expires_epoch: 9999 } },
     ],

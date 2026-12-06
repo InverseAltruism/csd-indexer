@@ -90,26 +90,33 @@ test("a spend marks the prevout spent and records both sides in address_history"
   assert.equal(Number(aOut.n), 1);
 });
 
-test("records Propose and Attest as full per-row events", async () => {
+// hash160 of a compressed pubkey (hex, no 0x), with node:crypto (OpenSSL), not csd-crypto's @noble code
+const hash160 = (pub: string) => "0x" + createHash("ripemd160").update(createHash("sha256").update(Buffer.from(pub, "hex")).digest()).digest("hex");
+
+test("records Propose and Attest as full per-row events; the author is the owner of the coin input 0 spends", async () => {
+  // HAPPY PATH, the 99-byte form: the coinbases of blocks 3 and 4 pay the key's address, and the Propose and the
+  // Attest spend those coins with that key's signature, paying output 0 to A. The author is the key's address, as
+  // the signature area's key also names it.
   const pub = "02" + "ef".repeat(32);
+  const KEY = hash160(pub);
   const propose = {
     txid: txid("prop1"), version: 1, locktime: 0,
-    inputs: [{ prev_txid: txid("cb1"), vout: 0, script_sig: sigFor(pub) }],
+    inputs: [{ prev_txid: txid("cb3"), vout: 0, script_sig: sigFor(pub) }],
     outputs: [{ script_pubkey: spk(ADDR_A), value: 4_900_000_000 }],
     app: { type: "Propose", domain: "test:domain", payload_hash: "0x" + "11".repeat(32), uri: "csd:v1:x", expires_epoch: 999 },
   };
-  const cb3 = coinbase("cb3", ADDR_A);
+  const cb3 = coinbase("cb3", KEY);
   const prev2 = (await store().get<any>("SELECT hash FROM blocks WHERE height=2"))!.hash;
   const b3 = mkBlock(3, prev2, [cb3, propose]);
   await writeBlock(b3); await setMeta("indexed_height", "3");
 
   const attest = {
     txid: txid("att1"), version: 1, locktime: 0,
-    inputs: [{ prev_txid: txid("cb2"), vout: 0, script_sig: sigFor(pub) }],
+    inputs: [{ prev_txid: txid("cb4"), vout: 0, script_sig: sigFor(pub) }],
     outputs: [{ script_pubkey: spk(ADDR_A), value: 4_900_000_000 }],
     app: { type: "Attest", proposal_id: txid("prop1"), score: 80, confidence: 90 },
   };
-  const cb4 = coinbase("cb4", ADDR_A);
+  const cb4 = coinbase("cb4", KEY);
   const b4 = mkBlock(4, b3.hash, [cb4, attest]);
   await writeBlock(b4); await setMeta("indexed_height", "4");
 
@@ -118,11 +125,10 @@ test("records Propose and Attest as full per-row events", async () => {
   const atts = await store().all<any>("SELECT * FROM attestations WHERE proposal_id=?", txid("prop1"));
   assert.equal(atts.length, 1);
   assert.equal(Number(atts[0].score), 80);
-  // the author is input 0's key (hash160 of its pubkey, recomputed with node:crypto), not the address output 0 pays
-  const signer = "0x" + createHash("ripemd160").update(createHash("sha256").update(Buffer.from(pub, "hex")).digest()).digest("hex");
-  assert.notEqual(signer, ADDR_A);
-  assert.equal(p.proposer, signer, "proposer");
-  assert.equal(atts[0].attester, signer, "attester");
+  assert.notEqual(KEY, ADDR_A);
+  assert.equal(p.proposer, KEY, "proposer");
+  assert.equal(atts[0].attester, KEY, "attester");
+  assert.equal((await store().get<any>("SELECT signer FROM txs WHERE txid=?", txid("prop1"))).signer, KEY, "txs.signer");
 });
 
 test("merkle proof for an indexed tx verifies under the L0 convention", async () => {
@@ -227,8 +233,9 @@ test("redteam F1: a fractional output value from a hostile/buggy node is floored
 
 test("redteam F2: merkleProof returns the CONSENSUS header root, so a lying node's proof fails to fold (not trusted)", async () => {
   // honest block (header.merkle == merkleRoot(txids)): the proof folds AND merkle_root == header root
+  const payOf = (tag: string, of: { txid: string }) => ({ txid: txid(tag), version: 1, locktime: 0, inputs: [{ prev_txid: of.txid, vout: 0 }], outputs: [{ script_pubkey: spk(ADDR_B), value: 1 }] });
   const cbA = coinbase("f2cbA", ADDR_A);
-  const cbB = coinbase("f2cbB", ADDR_B);
+  const cbB = payOf("f2cbB", cbA);
   const honest = mkBlock(9100, "0x" + "00".repeat(32), [cbA, cbB]);
   await writeBlock(honest);
   const pH = (await merkleProof(cbB.txid))!;
@@ -240,7 +247,7 @@ test("redteam F2: merkleProof returns the CONSENSUS header root, so a lying node
   // root the node lied about. Post-fix, merkleProof returns the (lying) header root, so the branch,
   // built from the real txids, folds to merkleRoot(txids) ≠ that root → verification FAILS.
   const cbC = coinbase("f2cbC", ADDR_A);
-  const cbD = coinbase("f2cbD", ADDR_B);
+  const cbD = payOf("f2cbD", cbC);
   const liar = mkBlock(9101, "0x" + "00".repeat(32), [cbC, cbD]);
   liar.header.merkle = "0x" + "fa".repeat(32); // the node lies about its own merkle root
   await writeBlock(liar);
@@ -336,4 +343,111 @@ test("F11: unwindAbove folds the tip pointer atomically + indexedHeight self-hea
   await setMeta("indexed_height", "200");
   assert.equal(await indexedHeight(), 101, "F11 self-heal: a stale-ahead meta clamps to MAX(blocks WHERE orphaned=0)");
   assert.equal((await indexedHeight()) + 1, 102, "F11: the forward scan resumes at the gap height, not past it");
+});
+
+// ── the author is the owner of the coin input 0 spends, whatever the signature area's form ──
+const ZERO_PREV = "0x" + "00".repeat(32);
+const record = (tag: string, from: string, scriptSig: string, app: Record<string, unknown>, payTo = ADDR_B) => ({
+  txid: txid(tag), version: 1, locktime: 0,
+  inputs: [{ prev_txid: txid(from), vout: 0, script_sig: scriptSig }],
+  outputs: [{ script_pubkey: spk(payTo), value: 1_000_000 }], app,
+});
+const prop = (tag: string) => ({ type: "Propose", domain: "author:test", payload_hash: "0x" + "66".repeat(32), uri: `csd:v1:${tag}`, expires_epoch: 9999 });
+const authorOf = async (id: string) => ({
+  signer: (await store().get<any>("SELECT signer FROM txs WHERE txid=?", id))?.signer,
+  proposer: (await store().get<any>("SELECT proposer FROM proposals WHERE txid=?", id))?.proposer,
+  attester: (await store().get<any>("SELECT attester FROM attestations WHERE txid=?", id))?.attester,
+});
+
+test("a record whose input 0 carries a 7,889-byte signature area is the coin owner's, not output 0's payee's", async () => {
+  // A's coin, spent with a signature area of 7,889 bytes; output 0 pays B. Before: no key parsed, so output 0's payee.
+  const area = "0x" + "5a".repeat(7889);
+  const p = record("big-prop", "big-cb", area, prop("big"));
+  const a = record("big-att", "big-cb2", area, { type: "Attest", proposal_id: p.txid, score: 100, confidence: 100 });
+  await writeBlock(mkBlock(9300, ZERO_PREV, [coinbase("big-cb", ADDR_A), p]));
+  await writeBlock(mkBlock(9301, ZERO_PREV, [coinbase("big-cb2", ADDR_A), a]));
+  assert.deepEqual(await authorOf(p.txid), { signer: ADDR_A, proposer: ADDR_A, attester: undefined });
+  assert.deepEqual(await authorOf(a.txid), { signer: ADDR_A, proposer: undefined, attester: ADDR_A });
+  // an area that begins like the 99-byte form, with another key K, names A too. Before: K.
+  const K = "02" + "77".repeat(32);
+  const looksSigned = record("looks-prop", "looks-cb", sigFor(K) + "5a".repeat(7790), prop("looks"));
+  await writeBlock(mkBlock(9302, ZERO_PREV, [coinbase("looks-cb", ADDR_A), looksSigned]));
+  assert.notEqual(hash160(K), ADDR_A);
+  assert.equal((await authorOf(looksSigned.txid)).proposer, ADDR_A);
+});
+
+test("input 0 decides among inputs of other owners; a missing input 0 holds whatever a later input reads", async () => {
+  const { AuthorHoldError } = await import("../src/indexer.js");
+  const C = "0x" + "c5".repeat(20);
+  await writeBlock(mkBlock(9330, ZERO_PREV, [coinbase("in0-a", ADDR_A)]));
+  await writeBlock(mkBlock(9331, ZERO_PREV, [coinbase("in0-b", ADDR_B)]));
+  // A's coin at input 0, then B's and C's. Taking the last input would name C; any other input, B or C.
+  const three = { ...record("in0-three", "in0-a", "0x", prop("in0-three")),
+    inputs: ["in0-a", "in0-b", "in0-c"].map((t) => ({ prev_txid: txid(t), vout: 0, script_sig: "0x" })) };
+  await writeBlock(mkBlock(9332, ZERO_PREV, [coinbase("in0-c", C), three]));
+  assert.deepEqual(await authorOf(three.txid), { signer: ADDR_A, proposer: ADDR_A, attester: undefined });
+  // input 0's coin is not in the index and input 1's (B's) is: the block holds, it is not B's record
+  const missing = { ...record("in0-missing", "x", "0x", prop("in0-missing")),
+    inputs: [{ prev_txid: txid("in0-never"), vout: 0, script_sig: "0x" }, { prev_txid: txid("in0-b"), vout: 0, script_sig: "0x" }] };
+  const err = await writeBlock(mkBlock(9333, ZERO_PREV, [coinbase("in0-cb", ADDR_A), missing])).then(() => null, (e: unknown) => e);
+  assert.ok(err instanceof AuthorHoldError, "held, not written as input 1's owner's record");
+  assert.deepEqual(err.hold, { height: 9333, txid: missing.txid, reason: "the coin input 0 spends is not in the index" });
+});
+
+test("HAPPY PATH: a real on-chain 99-byte Propose input names the same author as its signature's key", async () => {
+  // Input 0 of the cairnx:v1 Propose 0x43e9c34f7c8cead5808ada276835946a9307236c53fe9b932c17219a51c6d2c6 (height 65,507;
+  // csd-sdk's GOLDEN_PROPOSE_TX), whose key hashes to REAL_SIGNER; here it spends a coin REAL_SIGNER owns.
+  const REAL_SCRIPT_SIG =
+    "0x40560c786b3fbbbb3ca566e586fc5b5cfaf78853fd55618ccebc1c9c5bd929b3225fbd6525c03919ebb289e5cb4a5abbb5d4e7ce79db6432de795acea25a5c1c6c21038e2468cae294322e242d476f20b581cd06def39782a4e76a12139b150338a35d";
+  const REAL_SIGNER = "0x44d92872a5b65d37d60ed532f41efe7c5aed59ec";
+  assert.equal(hash160(REAL_SCRIPT_SIG.slice(-66)), REAL_SIGNER, "the area's key hashes to the coin's owner");
+  const p = record("real-prop", "real-cb", REAL_SCRIPT_SIG, prop("real"), ADDR_A);
+  await writeBlock(mkBlock(9303, ZERO_PREV, [coinbase("real-cb", REAL_SIGNER), p]));
+  assert.deepEqual(await authorOf(p.txid), { signer: REAL_SIGNER, proposer: REAL_SIGNER, attester: undefined });
+});
+
+test("a record whose input 0 coin cannot be read holds its block: nothing of it is written", async () => {
+  const { AuthorHoldError } = await import("../src/indexer.js");
+  const cases: [string, any, string][] = [
+    ["the coin is not in the index", record("hold-miss", "never-indexed", sigFor("02" + "cd".repeat(32)), prop("miss")),
+      "the coin input 0 spends is not in the index"],
+    ["input 0 is a coinbase input", { ...record("hold-cbin", "x", "0x", prop("cbin")), inputs: [{ prev_txid: ZERO_PREV, vout: 4294967295, script_sig: "0x" }] },
+      "input 0 spends no coin"],
+    ["no input", { ...record("hold-noin", "x", "0x", prop("noin")), inputs: [] }, "the transaction has no input"],
+    // the coinbase input is the exact sentinel: a zero txid with another vout is a coin, one the index does not hold
+    ["input 0 spends a zero txid's vout 0", { ...record("hold-zero", "x", "0x", prop("zero")), inputs: [{ prev_txid: ZERO_PREV, vout: 0, script_sig: "0x" }] },
+      "the coin input 0 spends is not in the index"],
+  ];
+  for (const [what, tx, reason] of cases) {
+    const h = 9310 + cases.findIndex((c) => c[1] === tx);
+    const err = await writeBlock(mkBlock(h, ZERO_PREV, [coinbase(`hold-cb-${h}`, ADDR_A), tx])).then(() => null, (e: unknown) => e);
+    assert.ok(err instanceof AuthorHoldError, `${what}: writeBlock refuses the block`);
+    assert.deepEqual(err.hold, { height: h, txid: tx.txid, reason }, what);
+    for (const t of ["blocks", "txs", "outputs", "proposals"]) {
+      assert.equal(Number((await store().get<any>(`SELECT COUNT(*) n FROM ${t} WHERE height=?`, h))!.n), 0, `${what}: no ${t} row at the held height`);
+    }
+  }
+  // a coin whose script is no address names no author either
+  await writeBlock(mkBlock(9319, ZERO_PREV, [{ ...coinbase("hold-noaddr-cb", ADDR_A), outputs: [{ script_pubkey: "0xabcd", value: 5 }] }]));
+  const err = await writeBlock(mkBlock(9320, ZERO_PREV, [coinbase("hold-cb-9320", ADDR_A), record("hold-noaddr", "hold-noaddr-cb", "0x", prop("noaddr"))])).then(() => null, (e: unknown) => e);
+  assert.ok(err instanceof AuthorHoldError);
+  assert.equal(err.hold.reason, "the coin input 0 spends pays no address");
+});
+
+test("the coinbase is no record: its output 0's payee is its miner, whatever its input carries", async () => {
+  const { miners } = await import("../src/analytics.js");
+  for (const t of ["blocks", "txs", "outputs", "address_history", "proposals", "attestations"]) await store().run(`DELETE FROM ${t}`);
+  // the miner's own bytes in the coinbase input begin like the 99-byte form with key K. Before: credited to K.
+  const K = "02" + "88".repeat(32);
+  const M = "0x" + "c4".repeat(20);
+  const cb = { txid: txid("mined-cb"), version: 1, locktime: 0, inputs: [{ prev_txid: ZERO_PREV, vout: 4294967295, script_sig: sigFor(K) }],
+    outputs: [{ script_pubkey: spk(M), value: 5_000_000_000 }, { script_pubkey: spk(ADDR_B), value: 1 }] };
+  await writeBlock(mkBlock(9400, ZERO_PREV, [cb]));
+  await writeBlock(mkBlock(9401, ZERO_PREV, [coinbase("mined-cb2", ADDR_A), record("mined-rec", "mined-cb2", "0x", prop("mined"))]));
+  const row = await store().get<any>("SELECT signer, miner, fee FROM txs WHERE txid=?", cb.txid);
+  assert.deepEqual({ ...row, fee: Number(row.fee) }, { signer: M, miner: M, fee: 0 });
+  const m = await miners("all") as { miners: { addr: string; blocks: number }[] };
+  assert.deepEqual(m.miners.map((x) => [x.addr, x.blocks]), [[ADDR_A, 1], [M, 1]]);
+  // a record's row has no miner
+  assert.deepEqual({ ...(await store().get<any>("SELECT signer, miner FROM txs WHERE txid=?", txid("mined-rec"))) }, { signer: ADDR_A, miner: null });
 });

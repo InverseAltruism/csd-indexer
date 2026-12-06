@@ -38,7 +38,9 @@ async function load(): Promise<void> {
   for (let h = 0; h < RECS.length; h++) {
     await writeBlock({ hash: hashOf(h), height: h, chainwork: String(h + 1),
       header: { bits: 0x1e00ffff, merkle: id(2), nonce: 0, prev: h ? hashOf(h - 1) : id(0), time: 1000 + h, version: 1 },
-      txs: [{ txid: h256(`coinbase-range-${h}`), inputs: [], outputs: [out] }, ...RECS[h]!] } as never);
+      // the coinbase pays one more output per record, and the record spends it
+      txs: [{ txid: h256(`coinbase-range-${h}`), inputs: [], outputs: [out, ...RECS[h]!.map(() => out)] },
+        ...RECS[h]!.map((r, i) => ({ ...(r as object), inputs: [{ prev_txid: h256(`coinbase-range-${h}`), vout: i + 1 }] }))] } as never);
   }
 }
 const get = async (p: string) => { const r = await fetch(base + p); return { status: r.status, body: await r.json() as any }; };

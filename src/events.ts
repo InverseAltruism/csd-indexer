@@ -8,7 +8,7 @@ import { EventEmitter } from "node:events";
 export type IndexEvent =
   | { kind: "block"; height: number; hash: string; tx_count: number; status: "tentative" | "confirmed" }
   | { kind: "proposal"; txid: string; domain: string; height: number; status: "tentative" | "confirmed" }
-  | { kind: "attestation"; txid: string; proposal_id: string; attester: string; height: number; status: "tentative" | "confirmed" }
+  | { kind: "attestation"; txid: string; proposal_id: string; attester: string | null; height: number; status: "tentative" | "confirmed" }
   | { kind: "reorg"; ancestor: number; depth: number };
 
 class Bus extends EventEmitter {

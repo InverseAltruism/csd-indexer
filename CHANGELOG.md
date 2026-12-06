@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+Operator: the first start of this version adds the column `txs.miner` and fills it for every stored coinbase row, in
+one transaction (on Postgres without the statement timeout, as the rest of a start); every later start fills the
+coinbase rows that have none. Watch `/health`'s `authorHold` after the deploy: it is null while every block writes.
+Rollback is a checkout of the release before, which ignores the column; the coinbase rows it writes get their miner
+at the next start of this version. Once the chain carries records whose signature area the release before cannot
+read, a rollback takes a reindex: that release stores such a record with output 0's payee as its author, and no start
+of this version repairs a record row (the fill touches coinbase rows only).
+
+- A record's author (`txs.signer`, `proposals.proposer`, `attestations.attester`) is the owner of the coin input 0
+  spends, whatever the signature area's form, read from the index's own outputs. Before, it was the hash of the key
+  in input 0's signature area when that area held one in the 99-byte form, else the address output 0 pays, which the
+  sender chooses. For an ordinary record whose key owns the coin it spends, the author is unchanged.
+- A block is not written when any of its non-coinbase transactions names no author: it has no input, its input 0 is
+  a coinbase input, or the coin input 0 spends is not in the index or pays no address. The pass stops below it,
+  retries at the next poll, and `/health` reports `authorHold: { height, txid, reason }` (null otherwise; it clears
+  when a pass writes a block). Before, such a record was written with a smaller fee and output 0's payee as its
+  author. With a nonzero start (`CSD_INDEX_FROM`), any coin the index does not hold gives the record no author
+  instead of a hold, since the index cannot tell a coin below its start from a missing one.
+- The coinbase is no record: its output 0's payee is its miner, in the new `txs.miner` (null on every other row), and
+  `/analytics/miners` groups by it. A coinbase row's `signer` repeats the miner for readers that predate the field.
+  Before, the miner was the key hash in the coinbase input when the miner's bytes there took the 99-byte form. A start
+  sets `miner` and `signer` from output 0 on each coinbase row without a miner.
+- The event stream's attestation names the attester the row stores. Before, it was derived again from the signature
+  area and read `0x?` when none was found.
+- A coinbase input is the exact sentinel (csd-codec's `isCoinbaseInput`: the zero txid and vout 0xffffffff); before,
+  any input whose txid was all zeros was skipped.
+- The explorer shows a coinbase's miner and any other transaction's writer as "from"; a miner's ledger counts its
+  coinbase as received (it read +0 before).
+
 ## 0.3.15
 
 Operator: before this release is deployed, an operator whose floor came from the checkpoint file 0.3.14 read sets

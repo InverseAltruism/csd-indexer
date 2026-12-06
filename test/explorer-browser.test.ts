@@ -1775,6 +1775,38 @@ test("address ledger: an amount paid out reads with the minus sign U+2212, never
   } finally { await v.close(); }
 });
 
+// A coinbase names its miner, its output 0's payee, and no writer; any other transaction names its writer, the owner of
+// the coin its input 0 spends, as "from". On the miner's own page its coinbase reads as the reward it received.
+const MINED = "0x" + "c4".repeat(20), PAID = "0x" + "d5".repeat(20), CB_TX = "0x" + "cb".repeat(32), PAY_TX = "0x" + "cd".repeat(32);
+const MINED_ROWS = [
+  { txid: CB_TX, height: TIP - 5, pos: 0, app_type: "Coinbase", signer: MINED, miner: MINED, fee: 0, time: bt(TIP - 5), n_in: 1, n_out: 1, coinbase: 1,
+    outputs: [{ txid: CB_TX, vout: 0, addr: MINED, value: 5000000000 }] },
+  { txid: PAY_TX, height: TIP - 6, pos: 1, app_type: "Transfer", signer: MINED, miner: null, fee: 1000, time: bt(TIP - 6), n_in: 1, n_out: 2, coinbase: 0,
+    outputs: [{ txid: PAY_TX, vout: 0, addr: PAID, value: 100000000 }, { txid: PAY_TX, vout: 1, addr: MINED, value: 50 }] },
+];
+test("a coinbase shows its miner and a transfer its writer; the miner's ledger counts its coinbase as received", { skip: why || false }, async () => {
+  Object.assign(S, { market: "off", series: true, shell: true });
+  Object.assign(INDEXER, { [`/address/${MINED}`]: { address: MINED, chain_stats: { balance: 0, funded: 0, spent: 0, tx_count: 2, utxo_count: 1 } },
+    [`/address/${MINED}/txs`]: MINED_ROWS, [`/tx/${CB_TX}`]: MINED_ROWS[0], [`/tx/${PAY_TX}`]: MINED_ROWS[1] });
+  const kv = (page: any) => page.evaluate(() => [...document.querySelectorAll(".kv > div")].filter((d: any) => /^(miner|from|signer)$/.test(d.textContent))
+    .map((d: any) => [d.textContent, d.nextElementSibling.textContent]));
+  try {
+    const ledger = await open(`/explorer#/address/${MINED}`, 1280, () => !document.querySelector("#txrows td[id^=dir-]") && document.querySelectorAll("#txrows tr").length === 2);
+    try {
+      const amounts: string[] = await ledger.page.evaluate(() => [...document.querySelectorAll("#txrows td.num:last-child")].map((c: any) => c.textContent));
+      assert.deepEqual(amounts, ["+50 CSD", "\u22121.00001 CSD"]);
+      assert.deepEqual(ledger.errors, []);
+    } finally { await ledger.close(); }
+    for (const [txid, label] of [[CB_TX, "miner"], [PAY_TX, "from"]] as const) {
+      const v = await open(`/explorer#/tx/${txid}`, 1280, decoded);
+      try {
+        assert.deepEqual(await kv(v.page), [[label, "0xc4c4c4c4\u2026c4c4c4c4"]], txid);
+        assert.deepEqual(v.errors, []);
+      } finally { await v.close(); }
+    }
+  } finally { for (const k of [`/address/${MINED}`, `/address/${MINED}/txs`, `/tx/${CB_TX}`, `/tx/${PAY_TX}`]) delete INDEXER[k]; }
+});
+
 // Side by side the two home lists end level: as many rows each, the same row height, the block list capped at what it
 // shows; the activity's View all opens the domain's ledger.
 test("home at 1280 px: latest blocks and the activity show 12 rows each of one height and end level, also after a new block; View all opens the domain", { skip: why || false }, async () => {

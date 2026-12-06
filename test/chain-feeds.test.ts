@@ -26,7 +26,7 @@ test.after(async () => { srv.close(); await closeDb(); });
 const U = "uplink:v1", OTHER = "cairnx:v1", DEPTH = 3;
 const id = (n: number) => "0x" + n.toString(16).padStart(64, "0");
 type Out = { script_pubkey: string; value: number | string };
-type Rec = ({ kind: "P"; txid: string; domain: string; expires?: number | string } | { kind: "A"; txid: string; of: string }) & { outs?: Out[] };
+type Rec = ({ kind: "P"; txid: string; domain: string; expires?: number | string } | { kind: "A"; txid: string; of: string }) & { outs?: Out[]; from?: string };
 type Blk = { height: number; time: number; tag: string; recs: Rec[] };
 const P = (n: number, domain = U): Rec => ({ kind: "P", txid: id(n), domain });
 const A = (n: number, of: number): Rec => ({ kind: "A", txid: id(n), of: id(of) });
@@ -52,12 +52,16 @@ const h256 = (s: string) => "0x" + createHash("sha256").update(s).digest("hex");
 const hashOf = (b: Blk) => h256(`block-${b.tag}-${b.height}`);
 function rpcBlock(b: Blk, prev: string) {
   const out = { script_pubkey: "0x" + "c3".repeat(20), value: 1 };
-  const txs: unknown[] = [{ txid: h256(`coinbase-${b.tag}-${b.height}`), inputs: [], outputs: [out] }];
-  for (const r of b.recs) {
+  // the coinbase pays one more output per record, to the record's `from` (else out's address), and the record spends it
+  const coinbase = { txid: h256(`coinbase-${b.tag}-${b.height}`), inputs: [],
+    outputs: [out, ...b.recs.map((r) => (r.from ? { ...out, script_pubkey: r.from } : out))] };
+  const txs: unknown[] = [coinbase];
+  for (const [i, r] of b.recs.entries()) {
     const outputs = r.outs ?? [out];
+    const inputs = [{ prev_txid: coinbase.txid, vout: i + 1 }];
     txs.push(r.kind === "P"
-      ? { txid: r.txid, inputs: [], outputs, app: { type: "Propose", domain: r.domain, payload_hash: id(1), uri: `u${r.txid.slice(-4)}`, expires_epoch: r.expires ?? 9 } }
-      : { txid: r.txid, inputs: [], outputs, app: { type: "Attest", proposal_id: r.of, score: 100, confidence: 100 } });
+      ? { txid: r.txid, inputs, outputs, app: { type: "Propose", domain: r.domain, payload_hash: id(1), uri: `u${r.txid.slice(-4)}`, expires_epoch: r.expires ?? 9 } }
+      : { txid: r.txid, inputs, outputs, app: { type: "Attest", proposal_id: r.of, score: 100, confidence: 100 } });
   }
   return { hash: hashOf(b), height: b.height, chainwork: String(b.height + 1), header: { bits: 0x1e00ffff, merkle: id(2), nonce: 0, prev, time: b.time, version: 1 }, txs } as never;
 }
@@ -218,7 +222,7 @@ const WITH_OUTS: Record<number, Rec[]> = {
   1: [{ ...P(0x9201, OTHER), outs: [o(BUYER, 4_999)] }, { ...P(0x9202, OTHER), outs: [] }],
   4: [P(0x9003), { ...P(0x9203, OTHER), outs: [o(TREAS, 100), o(TREAS, 200), o(BUYER, 3), o(TREAS, 300)] }],
   7: [A(0xa005, 0x9003), { ...P(0x9204, OTHER), expires: "18446744073709551615", outs: [o(TREAS, BIG), o("0x12", 1)] } as Rec],
-  8: [P(0x9004), { ...A(0xa201, 0x9203), outs: [o(SELLER, 1_000_000), o(FEEADDR, 10_000), o(BUYER, 7)] }],
+  8: [P(0x9004), { ...A(0xa201, 0x9203), from: BUYER, outs: [o(SELLER, 1_000_000), o(FEEADDR, 10_000), o(BUYER, 7)] }],
 };
 const X = `domain=${encodeURIComponent(OTHER)}`;
 const text = async (p: string) => { const r = await fetch(base + p); return { status: r.status, body: await r.text() }; };
@@ -269,7 +273,7 @@ test("format=2 rows carry their transaction's outputs in output order, values pa
     format: 2, at: { height: 9, hash: hashOf(blocks[9]!) },
     rows: [
       { txid: id(0xa001), proposal_id: id(0x9100), attester: C3, score: 100, confidence: 100, fee: 0, height: 3, time: 1200, pos: 2, outputs: [{ addr: C3, value: 1 }] },
-      { txid: id(0xa201), proposal_id: id(0x9203), attester: SELLER, score: 100, confidence: 100, fee: 0, height: 8, time: 1600, pos: 2,
+      { txid: id(0xa201), proposal_id: id(0x9203), attester: BUYER, score: 100, confidence: 100, fee: 0, height: 8, time: 1600, pos: 2,
         outputs: [{ addr: SELLER, value: 1_000_000 }, { addr: FEEADDR, value: 10_000 }, { addr: BUYER, value: 7 }] },
     ],
     next: null,

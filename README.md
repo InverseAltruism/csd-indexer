@@ -81,7 +81,10 @@ Standard explorer endpoints (the widely used Esplora shape, so existing tools wo
 - `GET /blocks/tip/height` (503 while the index is empty), `/blocks/tip/hash`, `/blocks/recent`
 - `GET /block/:hash[/txids|/txs]`, `/block-height/:h`
 - `GET /tx/:id[/status]`: `final` is true at `CSD_CONFIRMATIONS_FINAL` (6) confirmations or more; the indexer still
-  follows a deeper reorg, so it is a depth, not a guarantee
+  follows a deeper reorg, so it is a depth, not a guarantee. A transaction row's `signer` is its author, the owner of
+  the coin its input 0 spends, whatever the signature area's form (the same address is a proposal's `proposer` and an
+  attestation's `attester`); a coinbase row's `miner` is the address its output 0 pays, its `signer` repeats it, and
+  `miner` is null on every other row
 - `GET /address/:a` (its `chain_stats` also carry `utxo_count`, the number of unspent outputs; read from one row the
   block writer keeps per address, so its cost does not grow with the address's outputs), `/address/:a/txs`,
   `/address/:a/txs/chain/:last_seen_txid` (the next page), `/address/:a/utxo`: at most 1,000 unspent outputs in
@@ -143,7 +146,10 @@ The extras:
   number.
 - `GET /health`: version, backend, indexed height, the indexed tip (`tip_height`, `tip_hash`, `chainwork`, from the
   node's blocks), `node_tip_height` (the node's tip at this process's last sync pass; null in a process that runs no
-  sync loop, such as `npm run serve`), and `stale`; `build`
+  sync loop, such as `npm run serve`), `authorHold` (`{ height, txid, reason }` of the block this process's last sync
+  pass did not write because one of its non-coinbase transactions names no author: it has no input, its input 0 is a
+  coinbase input, or the coin input 0 spends is not in the index or pays no address; null otherwise and in a process
+  that runs no sync loop), and `stale`; `build`
   (`commit`, the first 7 characters of the checkout's HEAD this process loaded, or `unknown`, and `startedAt` in
   milliseconds), read once at start, so a pull without a restart shows as a mismatch with the tree; and
   `checkpoint_floor`, the height below which this process does not unwind.
@@ -232,6 +238,7 @@ first block's height and position), so the merkle proof of any transaction folds
 outputs keep their first state: an output a later occurrence creates again is counted once in balances, the unspent
 list and the coinbase totals, and keeps its first spender. With `CSD_INDEX_FROM` above 0 the indexer holds nothing
 below that height, so first means first at or above it. SQLite serves tens of readers, not
-hundreds (see SQLite or Postgres above). `/analytics/miners` credits a block to the address its coinbase names (the
-signer of its first input, else its first output), which the miner chooses: the shares are a display figure, not
-proof of who mined. MIT licensed.
+hundreds (see SQLite or Postgres above). `/analytics/miners` credits a block to the address its coinbase's first
+output pays, which the miner chooses: the shares are a display figure, not proof of who mined. A record's author is
+read from the indexer's own outputs, so with `CSD_INDEX_FROM` above 0 any coin the index does not hold gives a record
+no author (it cannot tell a coin below its start from a missing one); from 0 such a record holds the index. MIT licensed.

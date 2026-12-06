@@ -9,7 +9,8 @@
 // roll-back-then-replay pattern. A reorg deeper than finalDepth is followed too, down to the checkpoint floor.
 import * as rpc from "./rpc.js";
 import { store, getMeta, asWriter, tx as dbTx, COINBASE_OUTPUTS, TOTALS_LOCK, ADDRESS_TOTALS_COLS, addressTotalsSql, type Store } from "./db.js";
-import { deriveAddr, addrFromScriptPubkey, appType } from "./decode.js";
+import { isCoinbaseInput } from "@inversealtruism/csd-codec";
+import { addrFromScriptPubkey, appType } from "./decode.js";
 import { CFG } from "./config.js";
 import { bus } from "./events.js";
 
@@ -74,6 +75,20 @@ let nodeTipHeight: number | null = null;
 export const lastNodeTipHeight = (): number | null => nodeTipHeight;
 
 export interface IndexResult { from: number; to: number; tip: number; blocks: number; reorgs: number; reorgDepth: number; }
+
+/** A block the sync loop does not write because a record in it names no author: the coin its input 0 spends cannot
+ *  be read. */
+export interface AuthorHold { height: number; txid: string; reason: string; }
+export class AuthorHoldError extends Error {
+  constructor(readonly hold: AuthorHold) { super(`block ${hold.height} held: tx ${hold.txid}: ${hold.reason}`); }
+}
+// The hold of this process's last sync pass, null when it wrote every block it read. /health serves it, and it clears
+// when a later pass writes a block.
+let authorHold: AuthorHold | null = null;
+export const currentAuthorHold = (): AuthorHold | null => authorHold;
+
+/** What writeBlock stored: the positions listed in tx_repeats, and each written record's author by position. */
+export interface WrittenBlock { repeats: ReadonlySet<number>; authors: ReadonlyMap<number, string>; }
 
 /** Height we've indexed up to (canonical), or scanFrom-1 if fresh. */
 export async function indexedHeight(): Promise<number> {
@@ -157,11 +172,15 @@ export async function indexedChainwork(): Promise<bigint | null> {
  * index. That rests on the caller: syncOnce writes heights in ascending order without a gap, writes no height
  * below the stored tip while the meta tip pointer is at most one below the highest stored block (nothing in src/
  * sets it lower; a pointer deleted or set back by hand over stored blocks makes syncOnce rewrite stored heights in
- * place), and starts at CFG.scanFrom, below which no occurrence is known (test/first-occurrence.test.ts). Returns
- * the block positions listed in tx_repeats. `advanceTip` (syncOnce's forward write) sets the tip pointer to this
- * height in the same transaction.
+ * place), and starts at CFG.scanFrom, below which no occurrence is known (test/first-occurrence.test.ts).
+ * `advanceTip` (syncOnce's forward write) sets the tip pointer to this height in the same transaction.
+ *
+ * Authors: a record's author (txs.signer, proposals.proposer, attestations.attester) is the owner of the coin input 0
+ * spends, whatever the signature area's form; the node validated the block, so the coin decides. A transaction whose
+ * input 0 coin cannot be read throws AuthorHoldError and the block is not written. The coinbase is no record: its
+ * output 0's payee is its miner (txs.miner), and its signer repeats it for readers that predate the miner field.
  */
-export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<ReadonlySet<number>> {
+export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<WrittenBlock> {
   return await dbTx(async (d: Store) => {
     const blk = b;
     // I3 (O-6 / P74-44): header integers are attacker-shaped JSON from the backend, and they bind straight
@@ -198,10 +217,11 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<R
     const SQL_REPEAT = `INSERT INTO tx_repeats(height,pos,txid) VALUES(?,?,?)`;
     // The four upserts run only for a txid SQL_FIRST does not find, so a DO UPDATE arm can meet no more than a
     // row left without its txs row.
-    const SQL_TX = `INSERT INTO txs(txid,height,pos,app_type,signer,fee,time,n_in,n_out,coinbase)
-      VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(txid) DO UPDATE SET
+    const SQL_TX = `INSERT INTO txs(txid,height,pos,app_type,signer,fee,time,n_in,n_out,coinbase,miner)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(txid) DO UPDATE SET
       height=excluded.height, pos=excluded.pos, app_type=excluded.app_type, signer=excluded.signer,
-      fee=excluded.fee, time=excluded.time, n_in=excluded.n_in, n_out=excluded.n_out, coinbase=excluded.coinbase`;
+      fee=excluded.fee, time=excluded.time, n_in=excluded.n_in, n_out=excluded.n_out, coinbase=excluded.coinbase,
+      miner=excluded.miner`;
     const SQL_OUT = `INSERT INTO outputs(txid,vout,addr,value,height,spent_txid,spent_height)
       VALUES(?,?,?,?,?,NULL,NULL) ON CONFLICT(txid,vout) DO UPDATE SET addr=excluded.addr, value=excluded.value, height=excluded.height`;
     const SQL_SPEND = `UPDATE outputs SET spent_txid=?, spent_height=? WHERE txid=? AND vout=? AND spent_txid IS NULL`;
@@ -215,6 +235,7 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<R
       score=excluded.score, confidence=excluded.confidence, fee=excluded.fee, height=excluded.height, time=excluded.time`;
 
     const repeats = new Set<number>();
+    const authors = new Map<number, string>();
     for (let pos = 0; pos < blk.txs.length; pos++) {
       const t = blk.txs[pos]!;
       const isCoinbase = pos === 0;
@@ -224,18 +245,17 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<R
         repeats.add(pos);
         continue;
       }
-      const signer = deriveAddr(t.inputs?.[0]?.script_sig) ?? addrFromScriptPubkey(t.outputs?.[0]?.script_pubkey) ?? null;
       // resolve inputs against our own outputs → spends + input sum (skip coinbase)
       let sumIn = 0n;
       const ins = t.inputs ?? [];
-      for (const inp of ins) {
-        const prev = inp.prev_txid ?? inp.prevTxid;
-        // coinbase input: absent prev, or the all-zero txid + vout 0xFFFFFFFF marker. An
-        // all-zero txid can never exist, so skipping is exactly the old "lookup misses"
-        // behavior; and it keeps the 2^32-1 vout away from pg's int4 param inference.
-        if (!prev || /^(0x)?0+$/.test(prev)) continue;
-        const vout = Number(inp.vout ?? 0);
+      let coin0: { addr: string | null } | undefined;   // the coin input 0 spends, as SQL_LOOKUP read it
+      for (const [i, inp] of ins.entries()) {
+        // Skipping a coinbase input keeps the 2^32-1 vout away from pg's int4 param inference.
+        const coin = coinOf(inp);
+        if (!coin) continue;
+        const { prev, vout } = coin;
         const prevOut = await d.get<{ addr: string | null; value: number | bigint }>(SQL_LOOKUP, prev, vout);
+        if (i === 0) coin0 = prevOut;
         if (prevOut) {
           const pv = safeValue(prevOut.value); // exact (may exceed 2^53)
           sumIn += pv;
@@ -265,7 +285,15 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<R
       // for every real fee. This closes the sibling bind the output clamp would otherwise widen.
       const fee = clampValue(isCoinbase ? 0n : (sumIn > sumOut ? sumIn - sumOut : 0n));
       const kind = appType(t, isCoinbase);
-      await d.run(SQL_TX, t.txid, blk.height, pos, kind, signer, fee, time, ins.length, outs.length, isCoinbase ? 1 : 0);
+      const miner = isCoinbase ? addrFromScriptPubkey(outs[0]?.script_pubkey) ?? null : null;
+      const author = isCoinbase ? null : coin0?.addr ?? null;
+      const lacking = isCoinbase || author !== null ? null : noAuthorReason(ins[0], coin0);
+      // An index that starts above height 0 holds no coin below its start, so a coin it does not hold gives a record no
+      // author, credited to nobody (test/first-occurrence-floor.test.ts). From height 0 every coin a valid block spends is here.
+      if (lacking !== null && !(lacking === COIN_NOT_INDEXED && CFG.scanFrom > 0)) throw new AuthorHoldError({ height: blk.height, txid: t.txid, reason: lacking });
+      if (author !== null) authors.set(pos, author);
+      const signer = isCoinbase ? miner : author;
+      await d.run(SQL_TX, t.txid, blk.height, pos, kind, signer, fee, time, ins.length, outs.length, isCoinbase ? 1 : 0, miner);
       const written = await d.all<CoinbaseRow>(coinbaseRowsSql(COINBASE_WHERE.txid), t.txid);
       for (const [sql, ...p] of coinbaseTotalsWrites(written, 1n)) await d.run(sql, ...p);
 
@@ -286,8 +314,24 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<R
     const addrAfter = await d.all<AddressTotalsRow>(addressTotalsSql(ADDRESS_AT.height, false), ...atHeight);
     for (const [sql, ...p] of addressTotalsWrites(addrBefore, addrAfter)) await d.run(sql, ...p);
     if (advanceTip) await d.run(SET_TIP, TIP_KEY, String(blk.height));
-    return repeats;
+    return { repeats, authors };
   });
+}
+
+/** The coin an input spends, or null for a coinbase input: an absent prev, or csd-codec's exact sentinel. */
+function coinOf(inp: rpc.RpcTxIn): { prev: string; vout: number } | null {
+  const prev = inp.prev_txid ?? inp.prevTxid;
+  const vout = Number(inp.vout ?? 0);
+  return !prev || isCoinbaseInput({ prevTxid: prev, vout, scriptSig: "" }) ? null : { prev, vout };
+}
+
+const COIN_NOT_INDEXED = "the coin input 0 spends is not in the index";
+/** Why a non-coinbase transaction names no author, given its input 0 and the coin SQL_LOOKUP read for it. */
+function noAuthorReason(in0: rpc.RpcTxIn | undefined, coin0: { addr: string | null } | undefined): string {
+  if (!in0) return "the transaction has no input";
+  if (!coinOf(in0)) return "input 0 spends no coin";
+  if (!coin0) return COIN_NOT_INDEXED;
+  return "the coin input 0 spends pays no address";
 }
 
 // The tip pointer's write, run inside the transaction that stores or removes the rows it points at
@@ -627,9 +671,18 @@ async function syncPass(): Promise<IndexResult> {
       h = ancestor; // resume scanning from ancestor+1
       continue;
     }
-    const repeats = await writeBlock(blk, true);
+    let written: WrittenBlock;
+    try {
+      written = await writeBlock(blk, true);
+    } catch (e) {
+      if (!(e instanceof AuthorHoldError)) throw e;
+      authorHold = e.hold;
+      console.warn(`[indexer] HOLD: ${e.message}; not writing it or any block above it; retries next poll`);
+      break;
+    }
+    authorHold = null;
     blocks++;
-    emitBlockEvents(blk, tip, repeats);
+    emitBlockEvents(blk, tip, written);
   }
   return { from, to: await indexedHeight(), tip, blocks, reorgs, reorgDepth };
 }
@@ -637,8 +690,9 @@ async function syncPass(): Promise<IndexResult> {
 // Emit streaming events only for blocks near the tip (don't flood the firehose during
 // a from-genesis backfill). status is the block's depth when it is written, "confirmed" at finalDepth or deeper;
 // the events are emitted that once, not again as the block deepens. A position in `repeats`
-// (writeBlock) is a txid whose record event belongs to an earlier place, so it emits none here.
-function emitBlockEvents(blk: rpc.RpcBlock, tip: number, repeats: ReadonlySet<number>): void {
+// (writeBlock) is a txid whose record event belongs to an earlier place, so it emits none here. An attestation's
+// attester is the author writeBlock stored for it (null where it stored none).
+function emitBlockEvents(blk: rpc.RpcBlock, tip: number, { repeats, authors }: WrittenBlock): void {
   if (tip - blk.height > CFG.finalDepth + 5) return;
   const status: "tentative" | "confirmed" = tip - blk.height >= CFG.finalDepth ? "confirmed" : "tentative";
   bus.emitEvent({ kind: "block", height: blk.height, hash: blk.hash, tx_count: blk.txs.length, status });
@@ -646,6 +700,6 @@ function emitBlockEvents(blk: rpc.RpcBlock, tip: number, repeats: ReadonlySet<nu
     if (repeats.has(pos)) return;
     const ty = appType(t, pos === 0);
     if (ty === "Propose" && t.app) bus.emitEvent({ kind: "proposal", txid: t.txid, domain: String(t.app.domain ?? ""), height: blk.height, status });
-    else if (ty === "Attest" && t.app) bus.emitEvent({ kind: "attestation", txid: t.txid, proposal_id: String(t.app.proposal_id ?? ""), attester: deriveAddr(t.inputs?.[0]?.script_sig) ?? "0x?", height: blk.height, status });
+    else if (ty === "Attest" && t.app) bus.emitEvent({ kind: "attestation", txid: t.txid, proposal_id: String(t.app.proposal_id ?? ""), attester: authors.get(pos) ?? null, height: blk.height, status });
   });
 }

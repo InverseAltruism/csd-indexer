@@ -54,11 +54,14 @@ const CHAIN: Rec[][] = [
 const hashOf = (tag: string, h: number) => h256(`block-${tag}-${h}`);
 function rpcBlock(tag: string, height: number, recs: Rec[]) {
   const change = pay("c3", 1);
-  const txs: unknown[] = [{ txid: h256(`coinbase-${tag}-${height}`), inputs: [], outputs: [change] }];
-  for (const r of recs) {
+  // the coinbase pays one more output per record, and the record spends it: its author is that output's address
+  const coinbase = { txid: h256(`coinbase-${tag}-${height}`), inputs: [], outputs: [change, ...recs.map(() => change)] };
+  const txs: unknown[] = [coinbase];
+  for (const [i, r] of recs.entries()) {
+    const inputs = [{ prev_txid: coinbase.txid, vout: i + 1 }];
     txs.push("p" in r
-      ? { txid: id(r.p), inputs: [], outputs: r.outs ?? [change], app: { type: "Propose", domain: r.domain, payload_hash: id(1), uri: `u${r.p}`, expires_epoch: r.expires ?? 9 } }
-      : { txid: id(r.a), inputs: [], outputs: r.outs ?? [change], app: { type: "Attest", proposal_id: id(r.of), score: 100, confidence: 90 } });
+      ? { txid: id(r.p), inputs, outputs: r.outs ?? [change], app: { type: "Propose", domain: r.domain, payload_hash: id(1), uri: `u${r.p}`, expires_epoch: r.expires ?? 9 } }
+      : { txid: id(r.a), inputs, outputs: r.outs ?? [change], app: { type: "Attest", proposal_id: id(r.of), score: 100, confidence: 90 } });
   }
   const prev = height ? hashOf(height - 1 < 7 ? "m" : tag, height - 1) : id(0);
   return { hash: hashOf(tag, height), height, chainwork: String(height + 1), header: { bits: 0x1e00ffff, merkle: id(2), nonce: 0, prev, time: 1000 + height * 100, version: 1 }, txs } as never;

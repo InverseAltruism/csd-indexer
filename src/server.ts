@@ -13,7 +13,7 @@ import { store, snapshot, PG_INTEGER_MAX } from "./db.js";
 import * as q from "./queries.js";
 import * as analytics from "./analytics.js";
 import { merkleProof } from "./merkle.js";
-import { indexedHeight, lastNodeTipHeight } from "./indexer.js";
+import { indexedHeight, lastNodeTipHeight, currentAuthorHold } from "./indexer.js";
 import { sseHandler, attachWs } from "./stream.js";
 
 const TXID = /^0x[0-9a-f]{64}$/;
@@ -142,6 +142,7 @@ export function buildApp() {
       indexed_height,
       tip_height: tipH,
       node_tip_height: lastNodeTipHeight(),        // the node's tip at this process's last sync pass; null without one
+      authorHold: currentAuthorHold(),             // { height, txid, reason } of a block not written; null otherwise
       tip_hash: tip?.hash ?? null,
       chainwork: tip?.chainwork ?? null,           // decimal string; compare with BigInt across hosts
       seconds_since_tip,                            // wall-clock age of the tip block
