@@ -4,6 +4,7 @@
 // does not have, and the tip window's walk went on asking the busy node for every height of the window. A 503 that is
 // no busy answer is still absence. The blocks here carry upstream's header fields `switch_on_ready` and
 // `switch_on_lacks` and a coinbase's `script_sig_text`, which the indexer ignores.
+// A busy /tip ends the pass as busy too, and a /tip read waits 5 s, the selection probe's timeout, not the state reads' 25 s.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -28,19 +29,29 @@ function chain(n: number): B[] {
 const SETTLE = { ok: false, err: "busy: blocks are being applied, try again in a moment" };
 const SHED = { ok: false, code: "SCAN_BUSY", err: "too many chain scans in flight; this is a load shed, not a statement about the height", retry_after_secs: 2 };
 const TASK = { ok: false, code: "SCAN_TASK_FAILED", err: "height walk did not complete", retry_after_secs: 2 };
+const NULL_CODE = { ok: false, code: null, err: "busy: blocks are being applied, try again in a moment" };
 
-const ALL = chain(30);
+const ALL = chain(40);
 let TIP = 19;                                   // the node's tip height
-let ANSWER: (h: number) => { status: number; body: unknown } | null = () => null;   // null: the block
-let reads = 0;
+// An answer the node gives instead of its own: a status and a JSON body, or `raw` text as the body.
+type Over = { status: number; body?: unknown; raw?: string };
+let ANSWER: (h: number) => Over | null = () => null;   // null: the block
+// The n-th /tip read of a pass (the selection's probe is the first): null answers the tip, "hang" never answers.
+let TIP_ANSWER: (n: number) => Over | "hang" | null = () => null;
+let reads = 0, tipReads = 0;
 const node = await listenLocal((req, res) => {
   res.setHeader("content-type", "application/json");
   const t = ALL[TIP]!;
-  if (req.url === "/tip") return res.end(JSON.stringify({ ok: true, tip: t.hash, height: t.height, chainwork: t.chainwork }));
+  if (req.url === "/tip") {
+    const o = TIP_ANSWER(++tipReads);
+    if (o === "hang") return;
+    if (o) { res.statusCode = o.status; return res.end(o.raw ?? JSON.stringify(o.body)); }
+    return res.end(JSON.stringify({ ok: true, tip: t.hash, height: t.height, chainwork: t.chainwork }));
+  }
   const m = /^\/block\/height\/(\d+)$/.exec(req.url ?? ""), h = m ? Number(m[1]) : -1;
   reads++;
   const o = ANSWER(h);
-  if (o) { res.statusCode = o.status; return res.end(JSON.stringify(o.body)); }
+  if (o) { res.statusCode = o.status; return res.end(o.raw ?? JSON.stringify(o.body)); }
   const b = h <= TIP ? ALL[h] : undefined;
   if (!b) { res.statusCode = 404; return res.end("{}"); }
   res.end(JSON.stringify({ ok: true, ...b }));
@@ -69,7 +80,7 @@ test("HAPPY PATH: blocks in upstream's shape (switch_on_ready, switch_on_lacks, 
 });
 
 test("a busy answer ends the pass at the first read: one read, nothing written, the next poll indexes", async () => {
-  for (const [name, body] of [["settle wait", SETTLE], ["load shed", SHED], ["failed task", TASK]] as const) {
+  for (const [name, body] of [["settle wait", SETTLE], ["load shed", SHED], ["failed task", TASK], ["code null", NULL_CODE]] as const) {
     TIP = await indexedHeight() + 1;
     ANSWER = () => ({ status: 503, body });
     reads = 0;
@@ -99,9 +110,10 @@ test("a busy answer after blocks were written: the pass reports them and ends th
 });
 
 test("a 503 that is no busy answer is absence: the tip window's walk goes on, as before", async () => {
-  for (const body of [{}, { ok: false, code: "SCAN_HORIZON", err: "older than the scan horizon" }]) {
+  const html: Over = { status: 503, raw: "<html><body>503 Service Unavailable</body></html>" };
+  for (const o of [{ status: 503, body: {} }, { status: 503, body: { ok: false, code: "SCAN_HORIZON", err: "older than the scan horizon" } }, html]) {
     TIP = await indexedHeight() + 1;
-    ANSWER = () => ({ status: 503, body });
+    ANSWER = () => o;
     reads = 0;
     const r = await syncOnce();
     assert.ok(reads > 1, `reads in the pass: ${reads}`);
@@ -113,4 +125,45 @@ test("a 503 that is no busy answer is absence: the tip window's walk goes on, as
 
 test("the read timeout outlasts upstream's 20 s settle wait, so a settling node's answer is not given up on", () => {
   assert.ok(CFG.rpcTimeoutMs > 20_000, String(CFG.rpcTimeoutMs));
+});
+
+test("a busy answer after the tip window found a block that is not the index's: the pass ends there and unwinds nothing", async () => {
+  const top = await indexedHeight();
+  TIP = top;
+  const other = { ...ALL[top]!, hash: id(`busy-other-${top}`) };
+  ANSWER = (h) => (h === top ? { status: 200, body: { ok: true, ...other } } : { status: 503, body: SETTLE });
+  reads = 0;
+  const r = await syncOnce();
+  assert.equal(reads, 2, "the differing block, then the busy read; the walk asked no further");
+  assert.equal(r.reorgs, 0);
+  assert.equal(await indexedHeight(), top);
+  assert.equal(await hashAt(top), ALL[top]!.hash, "the index's block stays");
+  ANSWER = () => null;
+  assert.equal((await syncOnce()).reorgs, 0, "HAPPY PATH: the node answers its own block again, nothing to unwind");
+});
+
+test("a busy /tip ends the pass as busy, not as an unreachable node", async () => {
+  TIP = await indexedHeight() + 1;
+  for (const first of [2, 3]) {        // the reachability read, then the tip read of the pass
+    TIP_ANSWER = (n) => (n >= first ? { status: 503, body: SETTLE } : null);
+    tipReads = 0;
+    const r = await syncOnce();
+    assert.equal(r.blocks, 0, `busy from /tip read ${first}`);
+    assert.equal(await indexedHeight(), TIP - 1);
+  }
+  TIP_ANSWER = () => null;
+  assert.equal((await syncOnce()).blocks, 1, "HAPPY PATH: the next poll indexes");
+});
+
+test("a /tip that hangs is given up on at the probe's 5 s, not at the state reads' timeout", async () => {
+  assert.equal(CFG.rpcTimeoutMs, 25_000);
+  for (const n of [2, 3]) {            // the reachability read, then the tip read of the pass
+    TIP_ANSWER = (k) => (k === n ? "hang" : null);
+    tipReads = 0;
+    const t0 = Date.now();
+    await assert.rejects(syncOnce());
+    const took = Date.now() - t0;
+    assert.ok(took >= 4_500 && took < 10_000, `/tip read ${n}: the pass ended after ${took} ms`);
+  }
+  TIP_ANSWER = () => null;
 });

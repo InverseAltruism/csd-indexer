@@ -2,8 +2,9 @@
 
 ## 0.3.19
 
-Operator: nothing to migrate, no new table, index or column. `CSD_RPC_TIMEOUT` defaults to 25000 (it was 10000); a
-deployment that sets it keeps its value. With `CSD_PQ_HEIGHT` unset every answer and every stored row is as in 0.3.18.
+Operator: nothing to migrate, no new table, index or column. `CSD_RPC_TIMEOUT` defaults to 25000 (it was 10000) and
+bounds the state reads only; a deployment that sets it keeps its value. With `CSD_PQ_HEIGHT` unset every answer and
+every stored row is as in 0.3.18.
 Rollback is a checkout of the release before; it reads nothing this version writes.
 
 - A node that answers a block read busy (a 503 with `ok: false` and the code `SCAN_BUSY` or `SCAN_TASK_FAILED`, or no
@@ -11,8 +12,12 @@ Rollback is a checkout of the release before; it reads nothing this version writ
   the pass reports what it wrote before and the next poll asks again, with one log line per stretch. Before, a busy
   answer was a block the node does not hold, and the tip window's walk asked the busy node for each of its heights in
   the same pass. Any other 503 is still a failed read.
-- The node read timeout defaults to 25 s, above upstream's 20 s settle wait, so the indexer gets a settling node's
-  answer, the block or busy, instead of giving up at 10 s.
+- The node state read timeout (`/block/height`, `/key`) defaults to 25 s, above upstream's 20 s settle wait, so the
+  indexer gets a settling node's answer, the block or busy, instead of giving up at 10 s. `/tip` and `/rules`, which
+  the node answers at once, wait 5 s, or `CSD_RPC_TIMEOUT` when that is shorter (they waited `CSD_RPC_TIMEOUT`).
+- A busy answer to the sync pass's `/tip` ends the pass as busy; before, it failed the pass as "node RPC unreachable".
+- A 503 whose body has `"code": null` with `ok: false` is busy, as one with no code; a timeout while a 503's body is
+  read is a timeout, so the key check sees its budget end there and keeps what it compared.
 - The key check: a busy answer from the node is skipped with "answered busy ...: asked again at the next run", or,
   after some addresses were compared, ends the run with what it compared; it is never a disagreement. An answer that
   names its tip (`tip`, `tip_height`, upstream's node since its settled reads) is compared at that tip, which must be

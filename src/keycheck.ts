@@ -97,14 +97,15 @@ async function compare(): Promise<string | KeyCompared> {
   const deadline = Date.now() + CFG.keyCheckBudgetMs;
   const reserve = Math.min(2000, CFG.keyCheckBudgetMs / 4);
   const left = () => deadline - reserve - Date.now();
-  const bounded = (ms: number) => Math.max(1, Math.min(CFG.rpcTimeoutMs, ms));
-  // A read given less than the RPC timeout is capped by the budget, and if it then times out the budget is spent. This
+  // `cap`: the read's own timeout, rpc.tipTimeoutMs for /tip and /rules (they do not wait on the node's settle).
+  const bounded = (ms: number, cap = CFG.rpcTimeoutMs) => Math.max(1, Math.min(cap, ms));
+  // A read given less than its own timeout is capped by the budget, and if it then times out the budget is spent. This
   // is decided from the timeout set at the call: the clock read in the catch can still be a hair before the deadline.
-  const budgetEnded = (e: unknown, ms: number) => ms < CFG.rpcTimeoutMs && (e as Error).name === "TimeoutError";
+  const budgetEnded = (e: unknown, ms: number, cap = CFG.rpcTimeoutMs) => ms < cap && (e as Error).name === "TimeoutError";
   let before: { height: number; tip: string };
   const tBefore = left();
-  try { before = await rpc.tip(bounded(tBefore), base); } catch (e) {
-    return budgetEnded(e, tBefore) ? "the budget was spent before the node's /tip answered" : unanswered("/tip", e);
+  try { before = await rpc.tip(bounded(tBefore, rpc.tipTimeoutMs), base); } catch (e) {
+    return budgetEnded(e, tBefore, rpc.tipTimeoutMs) ? "the budget was spent before the node's /tip answered" : unanswered("/tip", e);
   }
   const snap = await select();
   if (!snap) return "the index is empty";
@@ -114,8 +115,8 @@ async function compare(): Promise<string | KeyCompared> {
   if (before.height !== tip.height || before.tip !== tip.hash) return `the node's tip ${before.height} is not the index's ${tip.height}`;
   let rules: { status: number; body: unknown };
   const tRules = left();
-  try { rules = await rpc.nodeRead("/rules", bounded(tRules), base); } catch (e) {
-    return budgetEnded(e, tRules) ? "the budget was spent before the node's /rules answered" : unanswered("/rules", e);
+  try { rules = await rpc.nodeRead("/rules", bounded(tRules, rpc.tipTimeoutMs), base); } catch (e) {
+    return budgetEnded(e, tRules, rpc.tipTimeoutMs) ? "the budget was spent before the node's /rules answered" : unanswered("/rules", e);
   }
   const rb = rules.body as Record<string, unknown> | null;
   if (rules.status === 404 || (rules.status < 300 && (!rb || !Object.hasOwn(rb, "switch_on_height")))) {
@@ -166,8 +167,8 @@ async function compare(): Promise<string | KeyCompared> {
   if (bracketed) {
     let after: { height: number; tip: string };
     const tAfter = deadline - Date.now();
-    try { after = await rpc.tip(bounded(tAfter), base); } catch (e) {
-      return budgetEnded(e, tAfter) ? "the budget was spent before the node's last /tip answered" : unanswered("/tip", e);
+    try { after = await rpc.tip(bounded(tAfter, rpc.tipTimeoutMs), base); } catch (e) {
+      return budgetEnded(e, tAfter, rpc.tipTimeoutMs) ? "the budget was spent before the node's last /tip answered" : unanswered("/tip", e);
     }
     if (after.height !== before.height || after.tip !== before.tip) return "the node's tip moved during the check";
   }

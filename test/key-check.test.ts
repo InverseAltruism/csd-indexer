@@ -5,7 +5,7 @@
 // the node's tip leaves, or a busy answer ends, keeps what it compared; a node that is not a source (404, or no
 // key_records_from), counts from another K, sits at another tip, moves before the first answer or answers busy at
 // once compares nothing; so does a node whose /rules names another switch-on height (H) or none. /health
-// lists at most KEY_CHECK_LIST_MAX disagreements and counts all of them.
+// lists at most KEY_CHECK_LIST_MAX disagreements and counts all of them. A /rules read waits 5 s, as a /tip read.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
@@ -25,7 +25,7 @@ function nodeAnswer(addr: string, over: Record<string, unknown> = {}) {
   return { ok: true, address: addr, tip: t.hash, tip_height: t.height, key_records_from: 2, key: NODE_KEYS.get(addr) ?? null, pending: null, ...over };
 }
 // What the mock node answers for /rules: its H and K, as upstream's node gives them.
-let RULES: () => { status: number; body: unknown } = () => ({ status: 200, body: { ok: true, switch_on_height: 50, key_records_from: 2 } });
+let RULES: () => { status: number; body: unknown } | Promise<never> = () => ({ status: 200, body: { ok: true, switch_on_height: 50, key_records_from: 2 } });
 const node = await mockNode(() => CHAIN, (url) => {
   if (url === "/rules") return RULES();
   const m = /^\/key\/(0x[0-9a-f]{40})$/.exec(url);
@@ -229,4 +229,16 @@ test("a key record row the fold cannot read is counted in keyCheck.compared, and
   assert.equal(kc.compared.at_height, CHAIN[CHAIN.length - 1]!.height);
   assert.equal(kc.compared.records_unreadable, 1);
   assert.deepEqual(kc.compared.disagreements, [], "its author is compared unbound, as the node binds it");
+});
+
+test("a /rules that hangs is given up on at 5 s, as a /tip read, not at the state reads' timeout", async () => {
+  const rules = RULES;
+  RULES = () => new Promise<never>(() => { /* the node never answers /rules */ });
+  const t0 = Date.now();
+  try { await checkKeysOnce(); } finally { RULES = rules; }
+  const took = Date.now() - t0;
+  assert.match(String((await keyCheck()).skipped), /the node's \/rules did not answer/);
+  assert.ok(took >= 4_500 && took < 10_000, `the run ended after ${took} ms`);
+  await checkKeysOnce();
+  assert.equal((await keyCheck()).skipped, null, "HAPPY PATH: a /rules that answers, the run compares");
 });

@@ -39,9 +39,12 @@ or later).
     backend it fails the pass (`test/rpc-tip-height.test.ts`).
   - The route delta cap grows with the local tip's age at `CSD_RPC_BLOCK_SECS` (120) per block; the tip-header fetch
     for a contender times out after `CSD_RPC_POW_TIMEOUT` (5000 ms).
-  - Every serial-poll read is bounded by an AbortSignal timeout (`CSD_RPC_TIMEOUT`, 25 s), so a backend that stalls
-    `/block` cannot wedge the loop. The default is above upstream's settle wait: from its `aefb6dc` a node holds a
-    state read (`/block/height/:h`, `/key/:addr`) up to 20 s while it applies blocks, then answers or says busy.
+  - Every serial-poll read is bounded by an AbortSignal timeout, so a backend that stalls `/block` cannot wedge the
+    loop. A state read (`/block/height/:h`, `/key/:addr`) waits `CSD_RPC_TIMEOUT` (25 s), above upstream's settle
+    wait: from its `aefb6dc` a node holds such a read up to 20 s while it applies blocks, then answers or says busy.
+    `/tip` and `/rules`, which the node answers at once, wait 5 s (the selection probe's timeout), or `CSD_RPC_TIMEOUT`
+    when that is shorter (`tipTimeoutMs`), so a node that answers its tip and hangs on blocks holds a pass by its block
+    reads only. A busy answer to the sync pass's `/tip` ends the pass as busy, as on a block read.
   - A busy answer is a 503 whose body has `ok: false` and either the code `SCAN_BUSY` or `SCAN_TASK_FAILED` (the load
     shed or failed task of a chain walk, as on `/block/height/:h` when the node's height index is stale) or no code
     (upstream's settle wait, `busy: blocks are being applied`). `getJson` and `nodeRead` throw `NodeBusyError` for
@@ -174,7 +177,7 @@ reads:
 | `CSD_INDEX_POLL` | 15 | seconds between sync passes |
 | `CSD_STALE_SECS` | 600 | seconds since the tip block's time before `/health` reports `stale` |
 | `CSD_INDEX_WORK_GUARD` | on | `0` turns the chainwork regression guard off |
-| `CSD_RPC_TIMEOUT` | 25000 | milliseconds before a serial-poll node read is aborted; above a node's 20 s settle wait |
+| `CSD_RPC_TIMEOUT` | 25000 | milliseconds before a node state read (`/block/height`, `/key`) is aborted; above a node's 20 s settle wait; `/tip` and `/rules` wait 5000 or this when shorter |
 | `CSD_RPC_WORK_ESCAPE` | 20 | cycles the active backend may stay below the best chainwork before a forced switch |
 | `CSD_RPC_MAX_AHEAD` | 128 | ROUTE-1 delta cap: blocks a contender may claim beyond the local tip |
 | `CSD_RPC_MAX_EASE` | 16 | ROUTE-1 ease factor: how much easier than the local target a contender's tip may be |
@@ -389,7 +392,8 @@ run still gets each list asked first in turn. Every read of a run, its first `/t
 that was active when the run began, so a sync pass that switches backends meanwhile cannot mix two nodes in one
 comparison (`test/key-check-backend.test.ts`). Every node read has a timeout of what is left of `CSD_KEY_CHECK_BUDGET_MS` less a
 reserve (2 s, or a quarter of the budget) for that last `/tip`, and the loop over addresses stops once the budget is
-spent; a read whose timeout the budget set (less than `CSD_RPC_TIMEOUT`) and that times out ends the loop
+spent; a read whose timeout the budget set (less than the read's own, 5 s for `/tip` and `/rules`, `CSD_RPC_TIMEOUT`
+for `/key`) and that times out, also while the body of a 503 is read, ends the loop
 with what was compared (`budget_spent`), decided from that timeout and not from the clock after it, which a timer can
 leave a hair before the deadline. A busy answer to `/key` ends the loop with what was compared too, and is never a
 disagreement; busy at `/tip` or `/rules`, or before any address was compared, the run is skipped with the reason
