@@ -20,11 +20,15 @@ export interface KeyRecordView extends KeyBinding { pos: number; binds: boolean 
 /** What the fold gives for one address: its binding (null for none) and every key record it authored, in chain order. */
 export interface AddressKeys { key: KeyBinding | null; records: KeyRecordView[] }
 
-const TOPIC_SQL = "SELECT p.txid, p.proposer AS address, p.domain, p.payload_hash, p.uri, p.expires_epoch, p.height, t.pos " +
-  "FROM proposals p JOIN txs t ON t.txid = p.txid WHERE p.domain = ? AND p.proposer IS NOT NULL";
-const ORDER = " ORDER BY p.height, t.pos";
+// A record has a row at each place a block holds it: txs at its first, tx_repeats at a later one (a repeated coinbase
+// re-creates the coin it spent). The node applies every occurrence, so every place is a fold entry; the author is the
+// first row's, since the same bytes spend the same re-created coin.
+const TOPIC_SQL = "SELECT p.txid, p.proposer AS address, p.domain, p.payload_hash, p.uri, p.expires_epoch, t.height, t.pos " +
+  "FROM proposals p JOIN (SELECT txid, height, pos FROM txs UNION ALL SELECT txid, height, pos FROM tx_repeats) t " +
+  "ON t.txid = p.txid WHERE p.domain = ? AND p.proposer IS NOT NULL";
+const ORDER = " ORDER BY t.height, t.pos";
 
-/** The rows of the key topic, of one address or of all, in chain order. */
+/** The rows of the key topic, of one address or of all, one per place, in chain order. */
 export async function keyTopicRows(address?: string): Promise<KeyTopicRow[]> {
   return address === undefined
     ? await store().all<KeyTopicRow>(TOPIC_SQL + ORDER, KEY_RECORD_DOMAIN)

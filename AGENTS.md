@@ -125,8 +125,9 @@ is a narrative in `docs/incidents/README.md`.
   `KEY_RECORD_DOMAIN`, author `proposer`, place height and `txs.pos`), folded on read under K and H from
   `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`; no table of its own, so unwind, replay and a change of K or H need
   nothing. A K or H that is not a height, or a pair the fold refuses, stops the start. The comparison with the node's
-  `/key` logs a disagreement and lists it in `/health` `keyCheck`, never stops the indexer, and compares only at one
-  tip with a node that names `key_records_from` equal to K. `test/key-map*.test.ts`, `test/key-check.test.ts`.
+  `/key` counts every disagreement, logs and lists the first 10 in `/health` `keyCheck`, never stops the indexer, and
+  compares only at one tip with a node whose `/rules` names H and whose `/key` names K. A record held at two places
+  counts at each. `test/key-map*.test.ts`, `test/key-check.test.ts`.
 - First occurrence: a txid has one row in `txs`, `proposals` and `attestations`, and its outputs one row each, at the
   lowest height and position the indexed chain holds it (csd-sdk `packages/cairnx/CONVENTION.md` section 32). A later
   occurrence writes one `tx_repeats` row and nothing else, and an output keeps its first spender. Block tx lists read

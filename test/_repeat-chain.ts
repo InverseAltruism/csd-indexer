@@ -62,6 +62,9 @@ export async function mockNode(chain: () => Blk[], other?: (url: string) => { st
   const server = createServer((req, res) => {
     const blocks = chain();
     res.setHeader("content-type", "application/json");
+    // No kept connection: a test process stalled past the server's 5 s keep-alive would reuse a socket the server is
+    // closing, and the read would fail with ECONNRESET.
+    res.setHeader("connection", "close");
     const o = req.url === "/tip" || req.url?.startsWith("/block/") ? undefined : other?.(req.url ?? "");
     if (o) { res.statusCode = o.status; return res.end(JSON.stringify(o.body)); }
     if (req.url === "/tip") {

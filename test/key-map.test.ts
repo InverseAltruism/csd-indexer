@@ -120,3 +120,32 @@ test("a reorganization that drops the block of A's newest record gives A back th
   assert.equal(a.records.length, 3);
   assert.equal(a.tip, b6x.hash);
 });
+
+// A coinbase is not unique before H: when one repeats byte for byte, the coin it pays exists again, and a key record that
+// spent the first can be mined again. The node applies every occurrence (apply_key_record runs for each transaction of
+// each block), so the index folds the record at each of its places (txs and tx_repeats).
+test("a key record mined a second time counts at its second place: below K first, at K again, it binds there", async () => {
+  await resetStoreForTests();
+  const M = "0x" + "0c".repeat(20);
+  const coin = (t: string, to = M): Tx => ({ txid: id(`km-rep-cb-${t}`), inputs: [], outputs: [{ script_pubkey: to, value: 50 }] });
+  const C = coin("same", A);
+  const R: Tx = {
+    txid: id("km-rep-R"), inputs: [{ prev_txid: C.txid, vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
+    app: { type: "Propose", domain: "csd.key", payload_hash: KA, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
+  };
+  const r0 = block(null, "kmr0", [coin("0")]);
+  const r1 = block(r0, "kmr1", [C]);
+  const r2 = block(r1, "kmr2", [coin("2"), R]);      // below K (3): binds nothing
+  const r3 = block(r2, "kmr3", [coin("3")]);
+  const r4 = block(r3, "kmr4", [C]);                 // the same coinbase again: C:0 exists again
+  const r5 = block(r4, "kmr5", [coin("5"), R]);      // R again, at or above K: binds A here
+  CHAIN = [r0, r1, r2, r3, r4, r5];
+  await syncOnce();
+  assert.equal(await indexedHeight(), 5);
+  const a = (await get(`/key/${A}`)).body;
+  assert.deepEqual(a.key, { commitment: KA, txid: R.txid, height: 5 });
+  assert.deepEqual(a.records, [
+    { commitment: KA, txid: R.txid, height: 2, pos: 1, binds: false },
+    { commitment: KA, txid: R.txid, height: 5, pos: 1, binds: true },
+  ]);
+});

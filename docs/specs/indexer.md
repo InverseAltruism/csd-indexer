@@ -330,8 +330,12 @@ two determinism-dep sets.
 
 Key map. A key record is a Propose in csd-codec's `KEY_RECORD_DOMAIN` whose text is exactly `KEY_RECORD_URI` and whose
 expiry fits 32 bits (csd-light `keyRecordCommitment`); its author is the row's `proposer`, the owner of the coin input 0
-spends (Authors, above), and its place is its height and its `txs.pos`. `src/keys.ts` reads the rows of the domain in
-chain order, leaves out a row with no author, and folds them with csd-light's `applyKeyRecords` under `CFG.keyRules`
+spends (Authors, above), and it has a place at each height and position a block holds it: its `txs` row's and every
+`tx_repeats` row's. A record is held twice when it spent a coinbase output that a repeated coinbase made again; the
+node applies each occurrence, and so does the map (`test/key-map.test.ts`). `tx_repeats` has no index on `txid`: its
+rows come only from repeated coinbases and what spends them, which only miners make. `src/keys.ts` reads the places of
+the domain's rows in chain order, leaves out a row with no author, and folds them with csd-light's `applyKeyRecords`
+under `CFG.keyRules`
 (K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, parsed and checked against the fold's own rule check at start;
 a value that is not a height or a pair no node build can have stops the start). Nothing is stored apart from the rows,
 so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives, and no migration exists.
@@ -344,14 +348,17 @@ the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases th
 `syncOnce`, the routes, a reorganization and `/exposure`; `test/key-map-floor.test.ts` a record with no author.
 
 The key check (`src/keycheck.ts`) reads the node's `/tip`, folds the map at the index's tip in one snapshot, and goes on
-only when the two tips are one block. It asks `/key/<addr>` for every address with a key record, in the order of its
+only when the two tips are one block. It reads `/rules` and goes on only when its `switch_on_height` is H. It asks
+`/key/<addr>` for every address with a key record, in the order of its
 first record, and for `KEY_CHECK_SAMPLE` (16) other addresses of `address_totals` drawn at random, then reads `/tip`
-again. It compares nothing when: the tips differ before or after; an answer is a 404 or names no `key_records_from`
-(a node release without key state, which is not a source); `key_records_from` differs from K; an answer names a tip
+again. It compares nothing when: the tips differ before or after; `/rules` is a 404 or names no `switch_on_height`,
+or names another than H; a `/key` answer is a 404 or names no `key_records_from` (a node release without key state,
+which is not a source); `key_records_from` differs from K; an answer names a tip
 other than the index's; or the node does not answer. A binding the node shows above the tip is in a block it has not
-settled and is not compared. Each disagreement (`{ address, index, node }`) is logged and listed in `/health`
-`keyCheck.compared`, which a later run that compares nothing leaves in place; the indexer never stops on it, so a
-disagreement is the watchdog's to read. The node keeps no earlier commitments, so the list stays the indexer's alone
+settled and is not compared. Each disagreement is counted (`disagreement_count`); the first `KEY_CHECK_LIST_MAX` (10),
+as `{ address, index, node }`, are logged and listed in `/health` `keyCheck.compared` (`/health` is public), and a
+summary line names the count when there are more. A later run that compares nothing leaves the last comparison in
+place; the indexer never stops on it, so a disagreement is the watchdog's to read. The node keeps no earlier commitments, so the list stays the indexer's alone
 (`test/key-check.test.ts`).
 
 sqlite dbTx isolation. BEGIN..COMMIT atomicity against HTTP readers holds only because every await inside a dbTx

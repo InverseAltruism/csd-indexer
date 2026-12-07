@@ -2,7 +2,8 @@
 // node since 42fff31. An agreeing node at the index's tip compares every address with a key record and a sample of the
 // rest; a disagreement is served in /health and the index goes on; a record above the node's tip is not compared; a
 // node that is not a source (404, or no key_records_from), counts from another K, or sits at another tip, or moves
-// during the run, compares nothing.
+// during the run, compares nothing; so does a node whose /rules names another switch-on height (H) or none. /health
+// lists at most KEY_CHECK_LIST_MAX disagreements and counts all of them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
@@ -20,7 +21,10 @@ function nodeAnswer(addr: string, over: Record<string, unknown> = {}) {
   const t = CHAIN[CHAIN.length - 1]!;
   return { ok: true, address: addr, tip: t.hash, tip_height: t.height, key_records_from: 2, key: NODE_KEYS.get(addr) ?? null, pending: null, ...over };
 }
+// What the mock node answers for /rules: its H and K, as upstream's node gives them.
+let RULES: () => { status: number; body: unknown } = () => ({ status: 200, body: { ok: true, switch_on_height: 50, key_records_from: 2 } });
 const node = await mockNode(() => CHAIN, (url) => {
+  if (url === "/rules") return RULES();
   const m = /^\/key\/(0x[0-9a-f]{40})$/.exec(url);
   if (!m) return undefined;
   keyPaths.push(m[1]!);
@@ -32,10 +36,11 @@ process.env.CSD_INDEX_DB = tmpDb("key-check");
 process.env.CSD_INDEX_PG_SCHEMA = "t_key_check";
 process.env.CSD_INDEX_FROM = "0";
 process.env.CSD_KEY_RECORDS_FROM = "2";
+process.env.CSD_PQ_HEIGHT = "50";
 
 const { syncOnce, indexedHeight } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");
-const { checkKeysOnce, KEY_CHECK_SAMPLE } = await import("../src/keycheck.js");
+const { checkKeysOnce, KEY_CHECK_SAMPLE, KEY_CHECK_LIST_MAX } = await import("../src/keycheck.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
@@ -73,6 +78,7 @@ test("HAPPY PATH: a node at the index's tip that agrees: every author and a samp
   assert.equal(kc.compared.at_height, 2);
   assert.equal(kc.compared.at_hash, b2.hash);
   assert.deepEqual(kc.compared.disagreements, []);
+  assert.equal(kc.compared.disagreement_count, 0);
   assert.equal(kc.compared.checked, 2 + KEY_CHECK_SAMPLE, "A and B, whose record binds nothing, and the sample");
   assert.deepEqual(keyPaths.slice(0, 2), [B, A], "the authors in the order of their first record");
   assert.equal(new Set(keyPaths).size, keyPaths.length);
@@ -87,10 +93,24 @@ test("a node that binds otherwise is a disagreement in /health, and the index go
     { address: B, index: null, node: { commitment: KB, txid: RB1.txid, height: 1 } },
     { address: A, index: BOUND.get(A), node: { commitment: KB, txid: RA.txid, height: 2 } },
   ]);
+  assert.equal(kc.compared.disagreement_count, 2);
   const b3 = block(b2, "kc3", [cb("3")]);
   CHAIN = [b0, b1, b2, b3];
   await syncOnce();
   assert.equal(await indexedHeight(), 3, "the index is not stopped");
+});
+
+test("/health lists the first disagreements and counts every one", async () => {
+  // The node binds every address it is asked about: A otherwise, and B and the sample where the index has nothing.
+  KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr, { key: { commitment: KB, txid: id(`other-${addr}`), height: 1 } }) });
+  await checkKeysOnce();
+  KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr) });
+  const kc = await keyCheck();
+  assert.equal(kc.compared.checked, 2 + KEY_CHECK_SAMPLE);
+  assert.equal(kc.compared.disagreement_count, 2 + KEY_CHECK_SAMPLE);
+  assert.ok(KEY_CHECK_LIST_MAX < 2 + KEY_CHECK_SAMPLE);
+  assert.equal(kc.compared.disagreements.length, KEY_CHECK_LIST_MAX);
+  assert.deepEqual(kc.compared.disagreements.slice(0, 2).map((d: { address: string }) => d.address), [B, A]);
 });
 
 test("a record above the node's tip is in a block it has not settled: not compared, no false alarm", async () => {
@@ -109,10 +129,15 @@ test("a node that is not a source, counts from another K, sits at another tip or
   const last = (await keyCheck()).compared;
   assert.deepEqual(last.disagreements, []);
   const indexed = CHAIN;
+  const HONEST_RULES = RULES;
   let grown = false;
   const grow = () => { if (!grown) { grown = true; CHAIN = [...CHAIN, block(CHAIN[CHAIN.length - 1]!, `kc-moved-${CHAIN.length}`, [cb(`m${CHAIN.length}`)])]; } };
   const cases: [string, () => void, RegExp][] = [
     ["404", () => { KEY_ROUTE = () => ({ status: 404, body: {} }); }, /not a source/],
+    ["no /rules", () => { RULES = () => ({ status: 404, body: {} }); }, /\/rules names no switch_on_height/],
+    ["/rules without switch_on_height", () => { RULES = () => ({ status: 200, body: { ok: true, key_records_from: 2 } }); }, /\/rules names no switch_on_height/],
+    ["another H", () => { RULES = () => ({ status: 200, body: { ok: true, switch_on_height: 60, key_records_from: 2 } }); }, /switch-on height is 60, the index's 50: not a source/],
+    ["no H at the node", () => { RULES = () => ({ status: 200, body: { ok: true, switch_on_height: null, key_records_from: null } }); }, /switch-on height is null, the index's 50/],
     ["no key_records_from", () => { KEY_ROUTE = (a) => { const { key_records_from: _k, ...rest } = nodeAnswer(a); return { status: 200, body: rest }; }; }, /not a source/],
     ["another K", () => { KEY_ROUTE = (a) => ({ status: 200, body: nodeAnswer(a, { key_records_from: 7 }) }); }, /counts key records from 7, the index from 2/],
     ["a busy node", () => { KEY_ROUTE = () => ({ status: 503, body: { ok: false, err: "busy" } }); }, /answered 503/],
@@ -125,6 +150,7 @@ test("a node that is not a source, counts from another K, sits at another tip or
   ];
   for (const [name, arrange, why] of cases) {
     KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr) });
+    RULES = HONEST_RULES;
     ON_KEY = null;
     grown = false;
     CHAIN = indexed;

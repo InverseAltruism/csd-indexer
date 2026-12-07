@@ -1,6 +1,7 @@
 // The key map checked against the node's own answer (GET /key/<addr>): every address with a key record in the index
 // and a sample of the rest, at one tip. A disagreement is logged and served in /health; the indexer goes on. Only a node
-// whose answer names `key_records_from` is a source; another answer is ignored with a log line.
+// whose /rules names the index's H as `switch_on_height` and whose /key names the index's K as `key_records_from` is a
+// source; another answer is ignored with a log line.
 import { CFG } from "./config.js";
 import { store } from "./db.js";
 import { allKeys, type KeyBinding } from "./keys.js";
@@ -8,10 +9,14 @@ import * as rpc from "./rpc.js";
 
 /** Addresses without a key record compared on each run, drawn at random from the index's addresses. */
 export const KEY_CHECK_SAMPLE = 16;
+/** Disagreements /health lists and the log names per run; /health is public, so the rest is only counted. */
+export const KEY_CHECK_LIST_MAX = 10;
 
 export interface KeyDisagreement { address: string; index: KeyBinding | null; node: KeyBinding | null }
-/** The last run that compared: the tip it compared at, how many addresses, and where the two differ. */
-export interface KeyCompared { at_height: number; at_hash: string; checked: number; disagreements: KeyDisagreement[]; ran_at: number }
+/** The last run that compared: the tip it compared at, how many addresses, how many differ and the first of them. */
+export interface KeyCompared {
+  at_height: number; at_hash: string; checked: number; disagreement_count: number; disagreements: KeyDisagreement[]; ran_at: number;
+}
 /** What /health serves as keyCheck: the last run, why it compared nothing (null when it compared), the last comparison. */
 export interface KeyCheck { ran_at: number; skipped: string | null; compared: KeyCompared | null }
 
@@ -38,14 +43,24 @@ async function compare(): Promise<string | KeyCompared> {
   if (!snap) return "the index is empty";
   const tip = snap.tip;
   if (before.height !== tip.height || before.tip !== tip.hash) return `the node's tip ${before.height} is not the index's ${tip.height}`;
+  let rules: { status: number; body: unknown };
+  try { rules = await rpc.nodeRead("/rules"); } catch (e) { return `the node's /rules did not answer: ${(e as Error).message}`; }
+  const rb = rules.body as Record<string, unknown> | null;
+  if (rules.status === 404 || (rules.status < 300 && (!rb || !Object.hasOwn(rb, "switch_on_height")))) {
+    return "the node's /rules names no switch_on_height: its release is not a source";
+  }
+  if (rules.status >= 300 || rb?.ok !== true) return `the node's /rules answered ${rules.status}`;
+  if (rb.switch_on_height !== CFG.keyRules.pqHeight) {
+    return `the node's switch-on height is ${String(rb.switch_on_height)}, the index's ${String(CFG.keyRules.pqHeight)}: not a source`;
+  }
   const authors = [...snap.keys.keys()];
   const sample = (await store().all<{ addr: string }>("SELECT addr FROM address_totals ORDER BY random() LIMIT ?", KEY_CHECK_SAMPLE + authors.length))
     .map((r) => r.addr).filter((a) => !snap.keys.has(a)).slice(0, KEY_CHECK_SAMPLE);
   const disagreements: KeyDisagreement[] = [];
-  let checked = 0;
+  let checked = 0, disagreementCount = 0;
   for (const address of [...authors, ...sample]) {
     let answer: { status: number; body: unknown };
-    try { answer = await rpc.nodeKey(address); } catch (e) { return `the node's /key did not answer: ${(e as Error).message}`; }
+    try { answer = await rpc.nodeRead(`/key/${address}`); } catch (e) { return `the node's /key did not answer: ${(e as Error).message}`; }
     const body = answer.body as Record<string, unknown> | null;
     if (answer.status === 404 || (answer.status < 300 && (!body || !Object.hasOwn(body, "key_records_from")))) {
       return "the node's /key names no key_records_from: its release is not a source";
@@ -61,12 +76,12 @@ async function compare(): Promise<string | KeyCompared> {
     if (node !== null && node.height > tip.height) continue;
     const index = snap.keys.get(address)?.key ?? null;
     checked++;
-    if (!same(index, node)) disagreements.push({ address, index, node });
+    if (!same(index, node) && ++disagreementCount <= KEY_CHECK_LIST_MAX) disagreements.push({ address, index, node });
   }
   let after: { height: number; tip: string };
   try { after = await rpc.tip(); } catch (e) { return `the node's /tip did not answer: ${(e as Error).message}`; }
   if (after.height !== before.height || after.tip !== before.tip) return "the node's tip moved during the check";
-  return { at_height: tip.height, at_hash: tip.hash, checked, disagreements, ran_at: Math.floor(Date.now() / 1000) };
+  return { at_height: tip.height, at_hash: tip.hash, checked, disagreement_count: disagreementCount, disagreements, ran_at: Math.floor(Date.now() / 1000) };
 }
 
 /** One run of the check; a failed read is its skip reason, not a throw. */
@@ -82,6 +97,9 @@ export async function checkKeysOnce(): Promise<void> {
   }
   for (const d of r.disagreements) {
     console.warn(`[keycheck] DISAGREE at ${r.at_height} for ${d.address}: index ${JSON.stringify(d.index)}, node ${JSON.stringify(d.node)}`);
+  }
+  if (r.disagreement_count > r.disagreements.length) {
+    console.warn(`[keycheck] ${r.disagreement_count} disagreements at ${r.at_height}, the first ${r.disagreements.length} named`);
   }
   if (prev?.skipped) console.warn(`[keycheck] compared ${r.checked} addresses at ${r.at_height}`);
   state = { ran_at: ranAt, skipped: null, compared: r };

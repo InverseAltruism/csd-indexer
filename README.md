@@ -137,7 +137,9 @@ The extras:
   domain `csd.key` whose text is exactly `slh-dsa-sha2-128s` and whose expiry fits 32 bits; `binds` says whether it
   set the binding under `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`: from K the first record binds, a later one before
   H changes nothing, and from H each record replaces the binding; a record below K, or any record while K is unset,
-  binds nothing. The commitments the address has had are the records with `binds`. There is no `pending`: the
+  binds nothing. A record that blocks hold twice (it spent a coinbase output that a repeated coinbase made again) is
+  listed at each place and counts at each, as at the node. The commitments the address has had are the records with
+  `binds`. There is no `pending`: the
   indexer sees no pool. A malformed address is 400, an empty index 503.
 - `GET /exposure`: coins in base units, and how many addresses hold them, at addresses that have spent a coin (their
   public key is on chain: `key_shown`) and at addresses that hold coins and never spent (`key_not_shown`), and every
@@ -170,8 +172,9 @@ The extras:
   `checkpoint_floor`, the height below which this process does not unwind; `key_records_from` and `pq_height`, the K
   and H the key map applies (null while unset); and `keyCheck`, the last comparison of the key map with the node's
   `/key` (null before one, and in a process that runs no sync loop): `ran_at`, `skipped` (why the last run compared
-  nothing, or null) and `compared` (`at_height`, `at_hash`, `checked`, `disagreements: [{ address, index, node }]` and
-  `ran_at` of the last run that compared; a later run that compares nothing leaves it in place).
+  nothing, or null) and `compared` (`at_height`, `at_hash`, `checked`, `disagreement_count`, `disagreements`, the
+  first 10 as `[{ address, index, node }]`, and `ran_at` of the last run that compared; a later run that compares
+  nothing leaves it in place).
   The tip fields come from the node and are not proof-of-work checked by the indexer: use them as a
   liveness hint, not to pick a fork.
 
@@ -267,7 +270,8 @@ The key map (`/key/:a`) is the indexer's own reading of the key records, by the 
 proposals it stored: it checks no signature and takes the author from the coin, as for any record, because the node
 it reads from checked the block. It compares itself with the node's `/key` every `CSD_KEY_CHECK_SECS`: every address
 with a key record and 16 others drawn at random, only while the node's tip before and after the run, and the tip its
-answers name, equal the index's tip, and only against a node whose answer names `key_records_from` equal to
-`CSD_KEY_RECORDS_FROM` (a node release without key state answers 404 and is not a source). A record the node shows
+answers name, equal the index's tip, and only against a node whose `/rules` names `switch_on_height` equal to
+`CSD_PQ_HEIGHT` and whose `/key` names `key_records_from` equal to `CSD_KEY_RECORDS_FROM` (a node release without key
+state answers 404 and is not a source). A record the node shows
 above that tip is not compared. A difference is logged and listed in `/health`; the indexer goes on. The node keeps
 no list of earlier commitments, so `records` is compared with nothing. MIT licensed.
