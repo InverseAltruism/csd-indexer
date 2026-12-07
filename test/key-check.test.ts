@@ -80,7 +80,7 @@ test("HAPPY PATH: a node at the index's tip that agrees: every author and a samp
   assert.deepEqual(kc.compared.disagreements, []);
   assert.equal(kc.compared.disagreement_count, 0);
   assert.equal(kc.compared.checked, 2 + KEY_CHECK_SAMPLE, "A and B, whose record binds nothing, and the sample");
-  assert.deepEqual(keyPaths.slice(0, 2), [B, A], "the authors in the order of their first record");
+  assert.deepEqual(keyPaths.slice(0, 2), [A, B], "the authors, newest record first");
   assert.equal(new Set(keyPaths).size, keyPaths.length);
 });
 
@@ -90,8 +90,8 @@ test("a node that binds otherwise is a disagreement in /health, and the index go
   const kc = await keyCheck();
   assert.equal(kc.skipped, null);
   assert.deepEqual(kc.compared.disagreements, [
-    { address: B, index: null, node: { commitment: KB, txid: RB1.txid, height: 1 } },
     { address: A, index: BOUND.get(A), node: { commitment: KB, txid: RA.txid, height: 2 } },
+    { address: B, index: null, node: { commitment: KB, txid: RB1.txid, height: 1 } },
   ]);
   assert.equal(kc.compared.disagreement_count, 2);
   const b3 = block(b2, "kc3", [cb("3")]);
@@ -110,7 +110,7 @@ test("/health lists the first disagreements and counts every one", async () => {
   assert.equal(kc.compared.disagreement_count, 2 + KEY_CHECK_SAMPLE);
   assert.ok(KEY_CHECK_LIST_MAX < 2 + KEY_CHECK_SAMPLE);
   assert.equal(kc.compared.disagreements.length, KEY_CHECK_LIST_MAX);
-  assert.deepEqual(kc.compared.disagreements.slice(0, 2).map((d: { address: string }) => d.address), [B, A]);
+  assert.deepEqual(kc.compared.disagreements.slice(0, 2).map((d: { address: string }) => d.address), [A, B]);
 });
 
 test("a record above the node's tip is in a block it has not settled: not compared, no false alarm", async () => {

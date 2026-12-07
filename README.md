@@ -46,6 +46,8 @@ docker run -p 8793:8793 -v csd-index:/data -e CSD_RPC=http://host.docker.interna
 | `CSD_KEY_RECORDS_FROM` | *(unset)* | K, the height key records count from, as the node release that names the fork height gives it; unset, no key record binds |
 | `CSD_PQ_HEIGHT` | *(unset)* | H, the fork height, from which a key record replaces the address's binding; needs K, and K at most H. A value of either that is not a height, or a pair no node release can have, stops the start |
 | `CSD_KEY_CHECK_SECS` | `600` | seconds between two comparisons of the key map with the node's `/key` (in `npm run run-all`) |
+| `CSD_KEY_CHECK_MAX` | `256` | addresses with a key record one comparison asks the node about at most |
+| `CSD_KEY_CHECK_BUDGET_MS` | `30000` | milliseconds one comparison may take, the node's answers included; past it the comparison reports what it compared |
 
 It tracks the chain continuously and handles reorgs safely: if the network reorganizes, the
 indexer rewinds the affected blocks and replays the correct ones, so the data always matches the
@@ -132,15 +134,16 @@ The extras:
     An `expires_epoch` above 2^53 - 1 is stored as 2^53 and travels as the string `"9007199254740992"` in both
     formats.
 - `GET /key/:a`: the address's binding in the shape of the node's `/key` (`ok`, `address`, `tip`, `tip_height`,
-  `key_records_from`, `key: { commitment, txid, height }` or null), with `pq_height` and `records`, every key record
-  the address authored in chain order, `[{ commitment, txid, height, pos, binds }]`. A key record is a proposal in the
+  `key_records_from`, `key: { commitment, txid, height }` or null), with `pq_height`; `records`, the key records the
+  address authored in chain order, `[{ commitment, txid, height, pos, binds }]`, at most the first 1,000;
+  `records_total`, how many it authored; and `records_cut`, true when `records` stops before the last. `key` is
+  folded from every record, listed or not. A key record is a proposal in the
   domain `csd.key` whose text is exactly `slh-dsa-sha2-128s` and whose expiry fits 32 bits; `binds` says whether it
   set the binding under `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`: from K the first record binds, a later one before
   H changes nothing, and from H each record replaces the binding; a record below K, or any record while K is unset,
   binds nothing. A record that blocks hold twice (it spent a coinbase output that a repeated coinbase made again) is
   listed at each place and counts at each, as at the node. The commitments the address has had are the records with
-  `binds`. There is no `pending`: the
-  indexer sees no pool. A malformed address is 400, an empty index 503.
+  `binds`; when `records_cut` is true the list is not all of them. There is no `pending`: the indexer sees no pool. A malformed address is 400, an empty index 503.
 - `GET /exposure`: coins in base units, and how many addresses hold them, at addresses that have spent a coin (their
   public key is on chain: `key_shown`) and at addresses that hold coins and never spent (`key_not_shown`), and every
   bound address with what it holds (`bound`), at `height`, with `key_records_from` and `pq_height`. An empty index is
@@ -173,8 +176,9 @@ The extras:
   and H the key map applies (null while unset); and `keyCheck`, the last comparison of the key map with the node's
   `/key` (null before one, and in a process that runs no sync loop): `ran_at`, `skipped` (why the last run compared
   nothing, or null) and `compared` (`at_height`, `at_hash`, `checked`, `disagreement_count`, `disagreements`, the
-  first 10 as `[{ address, index, node }]`, and `ran_at` of the last run that compared; a later run that compares
-  nothing leaves it in place).
+  first 10 as `[{ address, index, node }]`, `authors_total` (addresses with a key record), `selected` (addresses the
+  run chose), `budget_spent` (the run stopped at `CSD_KEY_CHECK_BUDGET_MS`) and `ran_at`, of the last run that
+  compared; a later run that compares nothing leaves it in place).
   The tip fields come from the node and are not proof-of-work checked by the indexer: use them as a
   liveness hint, not to pick a fork.
 
@@ -268,8 +272,10 @@ record with no author binds nobody in `/key`.
 
 The key map (`/key/:a`) is the indexer's own reading of the key records, by the rule csd-light applies, from the
 proposals it stored: it checks no signature and takes the author from the coin, as for any record, because the node
-it reads from checked the block. It compares itself with the node's `/key` every `CSD_KEY_CHECK_SECS`: every address
-with a key record and 16 others drawn at random, only while the node's tip before and after the run, and the tip its
+it reads from checked the block. It compares itself with the node's `/key` every `CSD_KEY_CHECK_SECS`: up to
+`CSD_KEY_CHECK_MAX` addresses with a key record (half with the newest record, half a slice of the rest in address
+order that moves on each run, so every address is reached in turn) and 16 addresses with none drawn at random, within
+`CSD_KEY_CHECK_BUDGET_MS`, only while the node's tip before and after the run, and the tip its
 answers name, equal the index's tip, and only against a node whose `/rules` names `switch_on_height` equal to
 `CSD_PQ_HEIGHT` and whose `/key` names `key_records_from` equal to `CSD_KEY_RECORDS_FROM` (a node release without key
 state answers 404 and is not a source). A record the node shows

@@ -111,6 +111,12 @@ export const CFG = {
   keyRules: keyRules(),
   // Seconds between two runs of the comparison with the node's /key (src/keycheck.ts), in the `run` loop.
   keyCheckSecs: num("CSD_KEY_CHECK_SECS", 600),
+  // Addresses with a key record one run compares at most: half the newest by their last record, half a slice of the
+  // rest in address order that moves on each run; the random sample of addresses without a record comes on top.
+  keyCheckMax: Math.floor(num("CSD_KEY_CHECK_MAX", 256)),
+  // Milliseconds one run may take, the node's reads included; past it the run reports what it compared. The default is
+  // a quarter of the 120 s block interval.
+  keyCheckBudgetMs: num("CSD_KEY_CHECK_BUDGET_MS", 30_000),
 };
 
 export function host(): string { return CFG.listen.split(":")[0] || "127.0.0.1"; }

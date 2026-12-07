@@ -63,6 +63,8 @@ export const FEED_INDEX_DDL = [
   "CREATE INDEX IF NOT EXISTS idx_prop_height ON proposals(height)",
   "CREATE INDEX IF NOT EXISTS idx_att_height ON attestations(height)",
 ] as const;
+// One address's key records (src/keys.ts) and the topic's authors in address order (src/keycheck.ts) are seeks on it.
+export const KEY_INDEX_DDL = "CREATE INDEX IF NOT EXISTS idx_prop_domain_proposer ON proposals(domain, proposer, height)";
 // Exported for the UTXO bench, which times its build.
 export const UTXO_INDEX_DDL = "CREATE INDEX IF NOT EXISTS idx_out_addr_unspent ON outputs(addr, (COALESCE(spent_txid, '')), height, txid, vout)";
 // Postgres estimates `addr = ? AND COALESCE(spent_txid, '') = ''` as if the two were independent: for a miner's
@@ -175,6 +177,7 @@ const DDL = `
   -- the unspent set (SQLite). test/address-utxo.test.ts pins the plan.
   ${UTXO_INDEX_DDL};
 ${FEED_INDEX_DDL.map((s) => `  ${s};`).join("\n")}
+  ${KEY_INDEX_DDL};
 `;
 
 // The coinbase outputs paying an address: the one definition coinbase_totals summarises. Callers append

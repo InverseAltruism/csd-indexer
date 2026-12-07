@@ -264,7 +264,7 @@ export function buildApp() {
   }));
 
   // ── key records (src/keys.ts) ──
-  // The node's /key shape for one address, from the index at its tip, with every key record of the address. No
+  // The node's /key shape for one address, from the index at its tip, with its first KEY_RECORDS_MAX key records. No
   // `pending`: the index sees no pool.
   app.get("/key/:a", h(async (req, res) => {
     const a = req.params.a!.toLowerCase();
@@ -275,6 +275,7 @@ export function buildApp() {
       ok: true, address: a, tip: r.tip.hash, tip_height: r.tip.height,
       key_records_from: CFG.keyRules.keyRecordsFrom, pq_height: CFG.keyRules.pqHeight,
       key: r.keys.key, records: r.keys.records,
+      records_total: r.keys.recordsTotal, records_cut: r.keys.recordsTotal > r.keys.records.length,
     });
   }));
   const exposureByTip = analytics.memoByTip(() => exposure(CFG.keyRules));

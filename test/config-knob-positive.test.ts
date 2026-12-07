@@ -18,7 +18,7 @@ import { CHECKPOINT_FLOOR_DEFAULT } from "../src/config.js";
 type Probed = {
   checkpointFloor: number; scanFrom: number; finalDepth: number; pollSecs: number; maxAheadBlocks: number;
   routePlausibility: boolean; workEscapeCycles: number; powVerifyTimeoutMs: number; routeBlockSecs: number;
-  maxSse: number; maxWs: number; maxSubKeys: number; maxStreamBuffer: number;
+  maxSse: number; maxWs: number; maxSubKeys: number; maxStreamBuffer: number; keyCheckMax: number; keyCheckBudgetMs: number;
 };
 function probeRun(env: Record<string, string | undefined>): { cfg: Probed; stderr: string } {
   const e: Record<string, string> = {};
@@ -39,6 +39,9 @@ test("I4: CSD_INDEX_CHECKPOINT_FLOOR=-1 no longer becomes the live floor", async
 });
 
 test("I4: the same rule holds for every other knob a typo could disable", async () => {
+  const k = probe({ CSD_KEY_CHECK_MAX: "-6", CSD_KEY_CHECK_BUDGET_MS: "0" });
+  assert.deepEqual([k.keyCheckMax, k.keyCheckBudgetMs], [256, 30_000], "the key check's cap and budget keep their defaults");
+  assert.deepEqual([probe({ CSD_KEY_CHECK_MAX: "40", CSD_KEY_CHECK_BUDGET_MS: "5000" })].map((p) => [p.keyCheckMax, p.keyCheckBudgetMs]), [[40, 5000]]);
   const c = probe({ CSD_CONFIRMATIONS_FINAL: "-6", CSD_INDEX_POLL: "-15", CSD_RPC_MAX_AHEAD: "-128" });
   assert.equal(c.finalDepth, 6, "negative finalDepth falls back to the default reorg bound");
   assert.equal(c.pollSecs, 15, "negative poll interval falls back to the default");

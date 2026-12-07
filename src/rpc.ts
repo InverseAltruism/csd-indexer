@@ -133,8 +133,8 @@ async function contenderEligible(base: string, claimedHeight: number, claimedTip
 // stalled body read, so getJson throws (caught by the callers: blockByHeight -> null, reachable -> false,
 // tip -> propagates to the poll loop's retry) instead of hanging. Generous by default (CFG.rpcTimeoutMs,
 // >= 10s) so it never fires on a slow-but-honest response = zero healthy-path regression.
-async function getJson(path: string): Promise<any> {
-  const res = await fetch(ACTIVE + path, { signal: AbortSignal.timeout(CFG.rpcTimeoutMs) });
+async function getJson(path: string, timeoutMs = CFG.rpcTimeoutMs): Promise<any> {
+  const res = await fetch(ACTIVE + path, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`rpc ${path} -> ${res.status}`);
   return res.json();
 }
@@ -225,8 +225,8 @@ export async function selectBackend(): Promise<{ active: string; switched: boole
   return { active: chosen, switched: chosen !== prev, height: reachable.find((r) => r.b === chosen)!.t.height };
 }
 
-export async function tip(): Promise<{ height: number; tip: string; chainwork: string }> {
-  const j = await getJson("/tip");
+export async function tip(timeoutMs = CFG.rpcTimeoutMs): Promise<{ height: number; tip: string; chainwork: string }> {
+  const j = await getJson("/tip", timeoutMs);
   const height = tipHeight(j);
   if (height == null) throw new Error(`rpc /tip -> height ${JSON.stringify(j?.height)} is not a non-negative integer`);
   return { height, tip: String(j.tip ?? ""), chainwork: String(j.chainwork ?? "0") };
@@ -234,8 +234,8 @@ export async function tip(): Promise<{ height: number; tip: string; chainwork: s
 
 /** The active backend's answer to GET `path` (the key check's /rules and /key/<addr>): its status, and its body when
  *  the status is 2xx. */
-export async function nodeRead(path: string): Promise<{ status: number; body: unknown }> {
-  const res = await fetch(ACTIVE + path, { signal: AbortSignal.timeout(CFG.rpcTimeoutMs) });
+export async function nodeRead(path: string, timeoutMs = CFG.rpcTimeoutMs): Promise<{ status: number; body: unknown }> {
+  const res = await fetch(ACTIVE + path, { signal: AbortSignal.timeout(timeoutMs) });
   return { status: res.status, body: res.ok ? await res.json() : null };
 }
 

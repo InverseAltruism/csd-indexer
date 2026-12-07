@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.18
+
+Operator: the first start builds one index, `idx_prop_domain_proposer` on `proposals(domain, proposer, height)`, in the
+start's DDL transaction on either backend (on Postgres it holds a SHARE lock on `proposals` while it builds, as the
+feed indexes do; the table is small). Two new settings, both optional: `CSD_KEY_CHECK_MAX` (256) and
+`CSD_KEY_CHECK_BUDGET_MS` (30000). Rollback is a checkout of the release before, which leaves the index in place and
+does not read it.
+
+- The key check (`npm run run-all`) is bounded per run. It asks the node about at most `CSD_KEY_CHECK_MAX` addresses
+  with a key record: half with the newest record, half the next ones in address order after where the previous run
+  stopped, from the start again at the end, so every address is reached in turn. It adds 16 addresses with no key
+  record. Every node read has a timeout of what is left of `CSD_KEY_CHECK_BUDGET_MS`; a run that reaches the budget
+  reports what it compared, `keyCheck.compared.budget_spent` is true, and the next run goes on from there. It folds
+  only the chosen addresses' records. Before, a run asked about every address with a key record, one after another,
+  inside the sync loop, and folded the whole topic first. `keyCheck.compared` adds `authors_total` and `selected`.
+- The random sample of the check is drawn from addresses with no key record. Before 0.3.18 it could not draw an
+  author, because every author was asked about; with the cap, an author the run did not choose would have been
+  compared against a binding the run had not folded.
+- `GET /key/:a` lists at most the first 1,000 key records of the address and adds `records_total` and `records_cut`
+  (true when the list stops before the last record). `key` is still folded from every record. No field is removed or
+  changed. One address's records are now a seek on the new index; before, the read walked every row of the topic.
+- `/exposure` keeps no record list while it folds the whole topic.
+
 ## 0.3.17
 
 Operator: nothing to migrate; the key map is folded from the stored proposals, so a start adds no table and no

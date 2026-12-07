@@ -56,13 +56,14 @@ export function repeatChain() {
   return { C1, Y, P, A, X2, X3, X5, D, S, main: [b0, b1, b2, b3, b4, b5, b6] };
 }
 
+type Answer = { status: number; body: unknown } | undefined;
 /** A mock node answering /tip and /block/height/:h from the chain `chain()` returns at request time; `other` answers
- *  any other path it knows (a status and a JSON body), else the path is a 404. */
-export async function mockNode(chain: () => Blk[], other?: (url: string) => { status: number; body: unknown } | undefined): Promise<{ url: string; close: () => void }> {
-  const server = await listenLocal((req, res) => {
+ *  any other path it knows (a status and a JSON body, or a promise of one), else the path is a 404. */
+export async function mockNode(chain: () => Blk[], other?: (url: string) => Answer | Promise<Answer>): Promise<{ url: string; close: () => void }> {
+  const server = await listenLocal(async (req, res) => {
     const blocks = chain();
     res.setHeader("content-type", "application/json");
-    const o = req.url === "/tip" || req.url?.startsWith("/block/") ? undefined : other?.(req.url ?? "");
+    const o = req.url === "/tip" || req.url?.startsWith("/block/") ? undefined : await other?.(req.url ?? "");
     if (o) { res.statusCode = o.status; return res.end(JSON.stringify(o.body)); }
     if (req.url === "/tip") {
       const t = blocks[blocks.length - 1];

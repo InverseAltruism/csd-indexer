@@ -71,7 +71,7 @@ test("HAPPY PATH: an index with no record answers every address unbound; /health
   await syncOnce();
   const k = await get(`/key/${A.toUpperCase().replace("0X", "0x")}`);
   assert.equal(k.status, 200);
-  assert.deepEqual(k.body, { ok: true, address: A, tip: b0.hash, tip_height: 0, key_records_from: 3, pq_height: 6, key: null, records: [] });
+  assert.deepEqual(k.body, { ok: true, address: A, tip: b0.hash, tip_height: 0, key_records_from: 3, pq_height: 6, key: null, records: [], records_total: 0, records_cut: false });
   const h = (await get("/health")).body;
   assert.equal(h.key_records_from, 3);
   assert.equal(h.pq_height, 6);
@@ -148,4 +148,30 @@ test("a key record mined a second time counts at its second place: below K first
     { commitment: KA, txid: R.txid, height: 2, pos: 1, binds: false },
     { commitment: KA, txid: R.txid, height: 5, pos: 1, binds: true },
   ]);
+});
+
+// An address can author any number of records, each at its fee: /key/:a lists the first KEY_RECORDS_MAX in chain order
+// and says the list is cut, and the binding is still folded from all of them (from H the newest replaces).
+test("/key/:a lists at most KEY_RECORDS_MAX records, says it is cut, and binds by every record", async () => {
+  const { KEY_RECORDS_MAX } = await import("../src/keys.js");
+  await resetStoreForTests();
+  const W = "0x" + "c7".repeat(20), n = KEY_RECORDS_MAX + 3;
+  const g: Tx = { txid: id("km-cap-genesis"), inputs: [], outputs: Array.from({ length: n }, () => ({ script_pubkey: W, value: 10 })) };
+  const recs: Tx[] = Array.from({ length: n }, (_, i) => ({
+    txid: id(`km-cap-rec-${i}`), inputs: [{ prev_txid: g.txid, vout: i }], outputs: [{ script_pubkey: W, value: 9 }],
+    app: { type: "Propose", domain: "csd.key", payload_hash: id(`km-cap-key-${i}`), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+  }));
+  const c: Blk[] = [block(null, "kmc0", [g])];
+  for (let h = 1; h <= 5; h++) c.push(block(c[h - 1]!, `kmc${h}`, [cb(`cap-${h}`)]));
+  c.push(block(c[5]!, "kmc6", [cb("cap-6"), ...recs]));          // at H (6): each record replaces the binding
+  CHAIN = c;
+  await syncOnce();
+  const w = (await get(`/key/${W}`)).body;
+  assert.equal(w.records.length, KEY_RECORDS_MAX);
+  assert.equal(w.records_total, n);
+  assert.equal(w.records_cut, true);
+  assert.deepEqual(w.records[0], { commitment: id("km-cap-key-0"), txid: recs[0]!.txid, height: 6, pos: 1, binds: true });
+  assert.deepEqual(w.key, { commitment: id(`km-cap-key-${n - 1}`), txid: recs[n - 1]!.txid, height: 6 }, "bound by the last record, past the list");
+  const a = (await get(`/key/${A}`)).body;
+  assert.equal(a.records_cut, false, "HAPPY PATH: an address under the cap is not cut");
 });
