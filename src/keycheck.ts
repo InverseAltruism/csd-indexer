@@ -3,6 +3,7 @@
 // CFG.keyCheckBudgetMs. A disagreement is logged and served in /health; the indexer goes on. Only a node
 // whose /rules names the index's H as `switch_on_height` and whose /key names the index's K as `key_records_from` is a
 // source; another answer is ignored with a log line.
+import { randomBytes } from "node:crypto";
 import { KEY_RECORD_DOMAIN } from "@inversealtruism/csd-codec";
 import { CFG } from "./config.js";
 import { snapshot, store } from "./db.js";
@@ -20,15 +21,20 @@ export interface KeyDisagreement { address: string; index: KeyBinding | null; no
  *  many addresses have a key record, how many the run chose, and whether the time budget ended it. */
 export interface KeyCompared {
   at_height: number; at_hash: string; checked: number; disagreement_count: number; disagreements: KeyDisagreement[]; ran_at: number;
-  authors_total: number; selected: number; budget_spent: boolean;
+  authors_total: number; selected: number; budget_spent: boolean; records_unreadable: number;
 }
 /** What /health serves as keyCheck: the last run, why it compared nothing (null when it compared), the last comparison. */
 export interface KeyCheck { ran_at: number; skipped: string | null; compared: KeyCompared | null }
 
 let state: KeyCheck | null = null;
 export const currentKeyCheck = (): KeyCheck | null => state;
-// The last address of the rotating slice a run compared; the next run's slice starts after it.
-let sliceAfter = "";
+// The last address of the rotating slice a run had answered; the next run's slice starts after it. A start begins at a
+// random address, so restarts do not favour the low addresses.
+let sliceAfter = "0x" + randomBytes(20).toString("hex");
+export const keyCheckCursor = (): string => sliceAfter;
+// Where the newest authors' turn starts: it moves on by the newest the node answered, so a run cut short leaves none of
+// them out for good.
+let newestShift = 0;
 
 const HEX32 = /^0x[0-9a-f]{64}$/;
 /** The node's `key` as a binding, null for none; undefined when it is neither. */
@@ -42,9 +48,13 @@ function nodeBinding(v: unknown): KeyBinding | null | undefined {
 const same = (a: KeyBinding | null, b: KeyBinding | null): boolean =>
   a === b || (a !== null && b !== null && a.commitment === b.commitment && a.txid === b.txid && a.height === b.height);
 
-/** The selection at the index's tip, read in one snapshot: the addresses to ask about, in order (the newest authors,
- *  the sample, the slice), and the index's binding of each; null on an empty index. */
-async function select(): Promise<{ tip: { height: number; hash: string }; order: string[]; slice: Set<string>; total: number; keys: Map<string, KeyBinding | null> } | null> {
+/** The selection at the index's tip, read in one snapshot: the addresses to ask about, in order (slice, newest and
+ *  sample in turn, so a run cut short still moves the slice on), and the index's binding of each; null on an empty
+ *  index. */
+async function select(): Promise<{
+  tip: { height: number; hash: string }; order: string[]; slice: Set<string>; newest: Set<string>; total: number; unreadable: number;
+  keys: Map<string, KeyBinding | null>;
+} | null> {
   return await snapshot(async () => {
     const t = await tipRow();
     if (!t) return null;
@@ -58,7 +68,15 @@ async function select(): Promise<{ tip: { height: number; hash: string }; order:
       "SELECT addr FROM address_totals WHERE addr NOT IN (SELECT proposer FROM proposals WHERE domain = ? AND proposer IS NOT NULL) " +
       "ORDER BY random() LIMIT ?", KEY_RECORD_DOMAIN, KEY_CHECK_SAMPLE)).map((r) => r.addr);
     for (const a of sample) keys.set(a, null);
-    return { tip: { height: Number(t.height), hash: t.hash }, order: [...authors.newest, ...sample, ...authors.slice], slice: new Set(authors.slice), total: authors.total, keys };
+    const k = authors.newest.length === 0 ? 0 : newestShift % authors.newest.length;
+    const newest = [...authors.newest.slice(k), ...authors.newest.slice(0, k)];
+    const order: string[] = [];
+    for (let i = 0; i < Math.max(authors.slice.length, newest.length, sample.length); i++) {
+      for (const list of [authors.slice, newest, sample]) if (i < list.length) order.push(list[i]!);
+    }
+    let unreadable = 0;
+    for (const k of folded.values()) unreadable += k.unreadable;
+    return { tip: { height: Number(t.height), hash: t.hash }, order, slice: new Set(authors.slice), newest: new Set(newest), total: authors.total, unreadable, keys };
   });
 }
 
@@ -74,6 +92,7 @@ async function compare(): Promise<string | KeyCompared> {
   try { before = await rpc.tip(bounded(left())); } catch (e) { return `the node's /tip did not answer: ${(e as Error).message}`; }
   const snap = await select();
   if (!snap) return "the index is empty";
+  if (left() <= 0) return "the budget was spent before the node was asked about any address";
   const tip = snap.tip;
   if (before.height !== tip.height || before.tip !== tip.hash) return `the node's tip ${before.height} is not the index's ${tip.height}`;
   let rules: { status: number; body: unknown };
@@ -87,11 +106,12 @@ async function compare(): Promise<string | KeyCompared> {
     return `the node's switch-on height is ${String(rb.switch_on_height)}, the index's ${String(CFG.keyRules.pqHeight)}: not a source`;
   }
   const disagreements: KeyDisagreement[] = [];
-  let checked = 0, disagreementCount = 0, budgetSpent = false, lastSlice: string | null = null;
+  let checked = 0, disagreementCount = 0, budgetSpent = false, lastSlice: string | null = null, newestAnswered = 0;
   for (const address of snap.order) {
+    if (left() <= 0) { budgetSpent = true; break; }
     let answer: { status: number; body: unknown };
-    // The read's timeout is what is left of the budget, so a read cut off by it is the end of the budget, not a node
-    // that does not answer.
+    // The read's timeout is what is left of the budget, so a read that fails once it is spent is the end of the
+    // budget, not a node that does not answer.
     try { answer = await rpc.nodeRead(`/key/${address}`, bounded(left())); } catch (e) {
       if (left() <= 0) { budgetSpent = true; break; }
       return `the node's /key did not answer: ${(e as Error).message}`;
@@ -108,6 +128,7 @@ async function compare(): Promise<string | KeyCompared> {
     const node = nodeBinding(body.key);
     if (node === undefined) return `the node's /key for ${address} names no binding it can read`;
     if (snap.slice.has(address)) lastSlice = address;
+    if (snap.newest.has(address)) newestAnswered++;
     // A record above the tip is in a block the node has not settled (it may yet refuse it): not compared.
     if (node !== null && node.height > tip.height) continue;
     const index = snap.keys.get(address) ?? null;
@@ -118,9 +139,13 @@ async function compare(): Promise<string | KeyCompared> {
   try { after = await rpc.tip(bounded(deadline - Date.now())); } catch (e) { return `the node's /tip did not answer: ${(e as Error).message}`; }
   if (after.height !== before.height || after.tip !== before.tip) return "the node's tip moved during the check";
   if (lastSlice !== null) sliceAfter = lastSlice;
+  newestShift += newestAnswered;
+  // A run that compared nothing is no comparison: the last real one stays in /health.
+  if (checked === 0) return budgetSpent ? "the budget was spent before any address was compared" : "no address was compared";
   return {
     at_height: tip.height, at_hash: tip.hash, checked, disagreement_count: disagreementCount, disagreements,
     ran_at: Math.floor(Date.now() / 1000), authors_total: snap.total, selected: snap.order.length, budget_spent: budgetSpent,
+    records_unreadable: snap.unreadable,
   };
 }
 
@@ -143,4 +168,15 @@ export async function checkKeysOnce(): Promise<void> {
   }
   if (prev?.skipped) console.warn(`[keycheck] compared ${r.checked} addresses at ${r.at_height}`);
   state = { ran_at: ranAt, skipped: null, compared: r };
+}
+
+let running: Promise<void> | null = null;
+let due = 0;
+/** Starts a run of the check when one is due and none is running, and returns at once: the sync loop never waits on
+ *  a run (its store reads and node reads included). The run, when one starts, is returned for tests. */
+export function startKeyCheckWhenDue(now = Date.now()): Promise<void> | null {
+  if (running || now < due) return null;
+  due = now + CFG.keyCheckSecs * 1000;
+  running = checkKeysOnce().finally(() => { running = null; });
+  return running;
 }

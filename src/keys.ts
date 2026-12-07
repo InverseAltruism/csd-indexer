@@ -18,8 +18,10 @@ export interface KeyBinding { commitment: string; txid: string; height: number }
 /** A key record of an address, and whether it bound the address under the rules in force. */
 export interface KeyRecordView extends KeyBinding { pos: number; binds: boolean }
 /** What the fold gives for one address: its binding (null for none), its key records in chain order (the first
- *  `recordsMax` the fold was given) and how many it authored. */
-export interface AddressKeys { key: KeyBinding | null; records: KeyRecordView[]; recordsTotal: number }
+ *  `recordsMax` the fold was given), how many it authored, and how many rows of its in the topic the fold could not
+ *  read as a key record. */
+export interface AddressKeys { key: KeyBinding | null; records: KeyRecordView[]; recordsTotal: number; unreadable: number }
+const noKeys = (): AddressKeys => ({ key: null, records: [], recordsTotal: 0, unreadable: 0 });
 
 /** Key records /key/:a lists at most; the binding is folded from all of them, and `records_cut` says the list stops. */
 export const KEY_RECORDS_MAX = 1000;
@@ -70,21 +72,31 @@ const payloadTx = (r: KeyTopicRow): Tx => ({
  * Every address's keys from `rows` (chain order) under `rules`. Rows that are not exactly a key record are left out of
  * the records. Each address is folded on its own, one record at a time: the fold reads and writes only the author's
  * entry, so this equals one fold over all rows, and a record "binds" when its step changed the author's binding. Every
- * row is folded; only the first `recordsMax` records of each address are kept as views.
+ * row is folded; only the first `recordsMax` records of each address are kept as views. A row the fold refuses (a
+ * payload_hash that is not 32 bytes, which our node never prints) is counted in `unreadable` and left out, so it takes
+ * no other record down with it.
  */
 export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, recordsMax = Number.POSITIVE_INFINITY): Map<string, AddressKeys> {
   const out = new Map<string, AddressKeys>();
   const states = new Map<string, KeyRecordState>();
   for (const r of rows) {
     const tx = payloadTx(r);
-    const commitment = keyRecordCommitment(tx);
-    if (commitment === null) continue;
     const before = states.get(r.address) ?? emptyKeyRecordState();
-    const after = applyKeyRecords(before, [{ tx, author: r.address, height: Number(r.height), pos: Number(r.pos) }], rules);
+    let commitment: string | null, after: KeyRecordState;
+    try {
+      commitment = keyRecordCommitment(tx);
+      if (commitment === null) continue;
+      after = applyKeyRecords(before, [{ tx, author: r.address, height: Number(r.height), pos: Number(r.pos) }], rules);
+    } catch {
+      const keys = out.get(r.address) ?? noKeys();
+      keys.unreadable++;
+      out.set(r.address, keys);
+      continue;
+    }
     states.set(r.address, after);
     const binds = after.keys.get(r.address) !== before.keys.get(r.address);
     const view: KeyRecordView = { commitment, txid: r.txid, height: Number(r.height), pos: Number(r.pos), binds };
-    const keys = out.get(r.address) ?? { key: null, records: [], recordsTotal: 0 };
+    const keys = out.get(r.address) ?? noKeys();
     if (keys.recordsTotal++ < recordsMax) keys.records.push(view);
     if (binds) keys.key = { commitment, txid: r.txid, height: view.height };
     out.set(r.address, keys);
@@ -97,7 +109,7 @@ export async function addressKeys(address: string, rules: KeyRecordRules): Promi
   return await snapshot(async () => {
     const tip = await tipRow();
     if (!tip) return null;
-    const keys = foldKeys(await keyTopicRows([address]), rules, KEY_RECORDS_MAX).get(address) ?? { key: null, records: [], recordsTotal: 0 };
+    const keys = foldKeys(await keyTopicRows([address]), rules, KEY_RECORDS_MAX).get(address) ?? noKeys();
     return { tip: { height: Number(tip.height), hash: tip.hash }, keys };
   });
 }
@@ -108,7 +120,7 @@ export interface Holding { addresses: number; value: number | string }
  *  addresses that hold coins and never spent, and at bound addresses. */
 export interface Exposure {
   height: number; key_records_from: number | null; pq_height: number | null;
-  key_shown: Holding; key_not_shown: Holding; bound: Holding;
+  key_shown: Holding; key_not_shown: Holding; bound: Holding; records_unreadable: number;
 }
 
 // An address's balance, from the two halves address_totals keeps (db.ts joinSum); funded and spent each stay inside
@@ -130,13 +142,17 @@ export async function exposure(rules: KeyRecordRules): Promise<Exposure | null> 
       return { addresses: Number(g?.addresses ?? 0), value: amt(BigInt(g?.value ?? 0)) };
     };
     const keys = foldKeys(await keyTopicRows(), rules, 0);
-    let boundValue = 0n, boundCount = 0;
+    let boundValue = 0n, boundCount = 0, unreadable = 0;
     const balances = new Map((await store().all<{ addr: string; value: number | bigint | null }>(AUTHOR_BALANCES, KEY_RECORD_DOMAIN))
       .map((r) => [r.addr, BigInt(r.value ?? 0)]));
-    for (const [addr, k] of keys) if (k.key) { boundCount++; boundValue += balances.get(addr) ?? 0n; }
+    for (const [addr, k] of keys) {
+      unreadable += k.unreadable;
+      if (k.key) { boundCount++; boundValue += balances.get(addr) ?? 0n; }
+    }
     return {
       height: Number(tip.height), key_records_from: rules.keyRecordsFrom, pq_height: rules.pqHeight,
       key_shown: holding(1), key_not_shown: holding(0), bound: { addresses: boundCount, value: amt(boundValue) },
+      records_unreadable: unreadable,
     };
   });
 }

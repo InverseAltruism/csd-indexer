@@ -180,7 +180,7 @@ reads:
 | `CSD_INDEX_MAX_SUB` | 1000 | subscription keys per WS client and category |
 | `CSD_INDEX_MAX_SSE_BUFFER` | 4194304 | bytes of outbound buffer per SSE or WS connection |
 | `CSD_KEY_CHECK_SECS` | 600 | seconds between two runs of the key check (in `run`) |
-| `CSD_KEY_CHECK_MAX` | 256 | addresses with a key record one run of the key check compares at most |
+| `CSD_KEY_CHECK_MAX` | 256 | addresses with a key record one run of the key check compares at most; below 2 (one half of the split empty) the default |
 | `CSD_KEY_CHECK_BUDGET_MS` | 30000 | milliseconds one run of the key check may take, a quarter of the 120 s block interval |
 | `CSD_CONFIRMATIONS_DISPLAY` | 3 | read, consulted by nothing |
 | `CSD_INDEX_BATCH` | 200 | read, consulted by nothing |
@@ -339,7 +339,11 @@ rows come only from repeated coinbases and what spends them, which only miners m
 `idx_prop_domain_proposer` (`proposals(domain, proposer, height)`, `KEY_INDEX_DDL`, built at start like every index)
 and a key lookup in `txs` per row (`test/key-plan.test.ts` pins the plan on both backends). `/key/:a` folds every
 record of the address and lists the first `KEY_RECORDS_MAX` (1,000), with `records_total` and `records_cut`;
-`/exposure` folds the whole topic and keeps no record list. `src/keys.ts` reads the places of the domain's rows in
+`/exposure` folds the whole topic and keeps no record list. A row the fold refuses (csd-light's `keyRecordCommitment`
+throws on a `payload_hash` that is not 32 bytes, which our node never writes: it is a 32-byte array printed as 0x
+and 64 hex digits) is counted as `records_unreadable` and left out, so it takes no other record or route down
+(`test/key-map.test.ts`). `src/rpc.ts` `blockByHeight` lowercases a transaction's txid and its inputs' txids, so the
+store compares ids as one text (`test/txid-case.test.ts`). `src/keys.ts` reads the places of the domain's rows in
 chain order, leaves out a row with no author, and folds them with csd-light's `applyKeyRecords`
 under `CFG.keyRules`
 (K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, parsed and checked against the fold's own rule check at start;
@@ -356,14 +360,18 @@ the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases th
 The key check (`src/keycheck.ts`) reads the node's `/tip`, chooses its addresses at the index's tip in one snapshot,
 and goes on only when the two tips are one block. It chooses up to `CSD_KEY_CHECK_MAX` addresses with a key record: half
 with the newest record (`MAX(height)` per author) and half the next addresses in address order after the last one the
-previous comparing run asked about, from the first address again at the end (`topicAuthors`); it folds only their
-records; and it adds `KEY_CHECK_SAMPLE` (16) addresses of `address_totals` with no key record, drawn at random, whose
-binding is null without a fold. It reads `/rules` and goes on only when its `switch_on_height` is H. It asks
-`/key/<addr>` for the newest, then the sample, then the slice, then reads `/tip` again. Every node read has a timeout
-of what is left of `CSD_KEY_CHECK_BUDGET_MS` less a reserve (2 s, or a quarter of the budget) for that last `/tip`, so
-the sync loop waits at most the budget for a run plus the store reads; a `/key` read cut off by the budget ends the
-loop with what was compared (`budget_spent`), and the slice goes on from there next time
-(`test/key-check-budget.test.ts`). It compares nothing when: the tips differ before or after; `/rules` is a 404 or names no `switch_on_height`,
+previous comparing run had answered, from the first address again at the end (`topicAuthors`); a process starts that
+cursor at a random address. It folds only their records, and adds `KEY_CHECK_SAMPLE` (16) addresses of
+`address_totals` with no key record, drawn at random, whose binding is null without a fold. It reads `/rules` and goes
+on only when its `switch_on_height` is H. It asks `/key/<addr>` for one slice address, one of the newest and one of
+the sample in turn, the newest starting where the last run's answered newest left off, then reads `/tip` again. A run
+cut short therefore moves both the slice and the newest on, and every author is asked about within a bounded number
+of runs that each get two answers. Every node read has a timeout of what is left of `CSD_KEY_CHECK_BUDGET_MS` less a
+reserve (2 s, or a quarter of the budget) for that last `/tip`, and the loop over addresses stops once the budget is
+spent; a read that times out then ends the loop with what was compared (`budget_spent`). A run that compared no
+address is reported as nothing compared and leaves the last comparison. The sync loop starts a run when one is due
+and none runs (`startKeyCheckWhenDue`) and does not wait on it, so a slow store read or node read of the check holds
+no sync pass (`test/key-check-budget.test.ts`). It compares nothing when: the tips differ before or after; `/rules` is a 404 or names no `switch_on_height`,
 or names another than H; a `/key` answer is a 404 or names no `key_records_from` (a node release without key state,
 which is not a source); `key_records_from` differs from K; an answer names a tip
 other than the index's; or the node does not answer. A binding the node shows above the tip is in a block it has not

@@ -257,6 +257,12 @@ export async function blockByHeight(h: number): Promise<RpcBlock | null> {
     // A Propose's domain and uri are author-written text: from here on writeBlock and the event bus see their stored
     // form. Another author-written field the indexer starts to read goes through storableText here too.
     for (const t of b.txs) {
+      // Ids as the node writes them, 0x and lowercase hex: the store looks them up and compares them as text.
+      if (typeof t?.txid === "string") t.txid = t.txid.toLowerCase();
+      for (const i of Array.isArray(t?.inputs) ? t.inputs : []) {
+        if (typeof i?.prev_txid === "string") i.prev_txid = i.prev_txid.toLowerCase();
+        if (typeof i?.prevTxid === "string") i.prevTxid = i.prevTxid.toLowerCase();
+      }
       const app = t?.app;
       if (app && typeof app.domain === "string") app.domain = storableText(app.domain);
       if (app && typeof app.uri === "string") app.uri = storableText(app.uri);

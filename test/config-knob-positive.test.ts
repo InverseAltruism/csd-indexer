@@ -42,6 +42,10 @@ test("I4: the same rule holds for every other knob a typo could disable", async 
   const k = probe({ CSD_KEY_CHECK_MAX: "-6", CSD_KEY_CHECK_BUDGET_MS: "0" });
   assert.deepEqual([k.keyCheckMax, k.keyCheckBudgetMs], [256, 30_000], "the key check's cap and budget keep their defaults");
   assert.deepEqual([probe({ CSD_KEY_CHECK_MAX: "40", CSD_KEY_CHECK_BUDGET_MS: "5000" })].map((p) => [p.keyCheckMax, p.keyCheckBudgetMs]), [[40, 5000]]);
+  // A cap below 2 leaves one half of the split (newest, slice) empty, and below 1 compares nobody: it takes the default.
+  for (const [v, want] of [["1", 256], ["0.5", 256], ["1.9", 256], ["2", 2], ["2.9", 2]] as const) {
+    assert.equal(probe({ CSD_KEY_CHECK_MAX: v }).keyCheckMax, want, `CSD_KEY_CHECK_MAX=${v}`);
+  }
   const c = probe({ CSD_CONFIRMATIONS_FINAL: "-6", CSD_INDEX_POLL: "-15", CSD_RPC_MAX_AHEAD: "-128" });
   assert.equal(c.finalDepth, 6, "negative finalDepth falls back to the default reorg bound");
   assert.equal(c.pollSecs, 15, "negative poll interval falls back to the default");

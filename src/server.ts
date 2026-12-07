@@ -276,6 +276,7 @@ export function buildApp() {
       key_records_from: CFG.keyRules.keyRecordsFrom, pq_height: CFG.keyRules.pqHeight,
       key: r.keys.key, records: r.keys.records,
       records_total: r.keys.recordsTotal, records_cut: r.keys.recordsTotal > r.keys.records.length,
+      records_unreadable: r.keys.unreadable,
     });
   }));
   const exposureByTip = analytics.memoByTip(() => exposure(CFG.keyRules));

@@ -71,7 +71,7 @@ test("HAPPY PATH: an index with no record answers every address unbound; /health
   await syncOnce();
   const k = await get(`/key/${A.toUpperCase().replace("0X", "0x")}`);
   assert.equal(k.status, 200);
-  assert.deepEqual(k.body, { ok: true, address: A, tip: b0.hash, tip_height: 0, key_records_from: 3, pq_height: 6, key: null, records: [], records_total: 0, records_cut: false });
+  assert.deepEqual(k.body, { ok: true, address: A, tip: b0.hash, tip_height: 0, key_records_from: 3, pq_height: 6, key: null, records: [], records_total: 0, records_cut: false, records_unreadable: 0 });
   const h = (await get("/health")).body;
   assert.equal(h.key_records_from, 3);
   assert.equal(h.pq_height, 6);
@@ -107,6 +107,7 @@ test("/exposure: coins at addresses that spent, that never spent, and at bound a
     key_shown: { addresses: 2, value: 5 * 75_000_000 + 100_000_000 },
     key_not_shown: { addresses: 1, value: 300 },
     bound: { addresses: 2, value: 5 * 75_000_000 + 100_000_000 },
+    records_unreadable: 0,
   });
 });
 
@@ -174,4 +175,33 @@ test("/key/:a lists at most KEY_RECORDS_MAX records, says it is cut, and binds b
   assert.deepEqual(w.key, { commitment: id(`km-cap-key-${n - 1}`), txid: recs[n - 1]!.txid, height: 6 }, "bound by the last record, past the list");
   const a = (await get(`/key/${A}`)).body;
   assert.equal(a.records_cut, false, "HAPPY PATH: an address under the cap is not cut");
+});
+
+// Our node prints a Propose's payload_hash as 0x and 64 hex digits (a 32-byte array); a backend that serves another
+// form is outside that, and the fold cannot read such a row as a key record. It is counted and left out: it does not
+// take the address's other records, or the whole topic, down with it.
+test("a key record row the fold cannot read is counted and left out; the address and the topic still answer", async () => {
+  await resetStoreForTests();
+  const V = "0x" + "d9".repeat(20);
+  const g: Tx = { txid: id("km-bad-genesis"), inputs: [], outputs: [V, V].map((a) => ({ script_pubkey: a, value: 10 })) };
+  const rec = (i: number, payload_hash: string): Tx => ({
+    txid: id(`km-bad-rec-${i}`), inputs: [{ prev_txid: g.txid, vout: i }], outputs: [{ script_pubkey: V, value: 9 }],
+    app: { type: "Propose", domain: "csd.key", payload_hash, uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+  });
+  const good = rec(1, id("km-bad-good-key"));
+  const c: Blk[] = [block(null, "kmb0", [g])];
+  for (let h = 1; h <= 3; h++) c.push(block(c[h - 1]!, `kmb${h}`, [cb(`bad-${h}`)]));
+  c.push(block(c[3]!, "kmb4", [cb("bad-4"), rec(0, "0x1234"), good]));    // at K (3) and above: the good one binds
+  CHAIN = c;
+  await syncOnce();
+  const v = await get(`/key/${V}`);
+  assert.equal(v.status, 200);
+  assert.deepEqual(v.body.key, { commitment: id("km-bad-good-key"), txid: good.txid, height: 4 });
+  assert.equal(v.body.records_unreadable, 1);
+  assert.equal(v.body.records.length, 1);
+  const e = await get("/exposure");
+  assert.equal(e.status, 200);
+  assert.equal(e.body.bound.addresses, 1);
+  assert.equal(e.body.records_unreadable, 1);
+  assert.equal((await get(`/key/${A}`)).body.records_unreadable, 0, "HAPPY PATH: an address with readable records only");
 });
