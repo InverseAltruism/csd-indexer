@@ -160,8 +160,12 @@ test("a run that compares nothing leaves the last comparison, a real disagreemen
     const real = currentKeyCheck()!.compared!;
     assert.equal(real.disagreement_count, 1, "the node binds one chosen author otherwise");
     HANG = true;
-    const t0 = Date.now();
-    await checkKeysOnce();
+    // The clock is set back a minute while the read waits, so the run's clock is still inside the budget when the read
+    // times out: what ends the budget is the read's own timeout, which the budget capped, not the clock read after it.
+    const realNow = Date.now;
+    ON_KEY = () => { Date.now = () => realNow() - 60_000; };
+    const t0 = realNow();
+    try { await checkKeysOnce(); } finally { Date.now = realNow; ON_KEY = null; }
     const took = Date.now() - t0;
     const kc = currentKeyCheck()!;
     assert.ok(took < 800 + 400, `the run took ${took} ms against a budget of 800`);

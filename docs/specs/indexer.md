@@ -371,7 +371,9 @@ run still gets each list asked first in turn. Every read of a run, its first `/t
 that was active when the run began, so a sync pass that switches backends meanwhile cannot mix two nodes in one
 comparison (`test/key-check-backend.test.ts`). Every node read has a timeout of what is left of `CSD_KEY_CHECK_BUDGET_MS` less a
 reserve (2 s, or a quarter of the budget) for that last `/tip`, and the loop over addresses stops once the budget is
-spent; a read that times out then ends the loop with what was compared (`budget_spent`). A run that compared no
+spent; a read whose timeout the budget set (less than `CSD_RPC_TIMEOUT`) and that times out ends the loop
+with what was compared (`budget_spent`), decided from that timeout and not from the clock after it, which a timer can
+leave a hair before the deadline. A run that compared no
 address is reported as nothing compared and leaves the last comparison. The sync loop starts a run when one is due
 and none runs (`startKeyCheckWhenDue`) and does not wait on it, so a slow store read or node read of the check holds
 no sync pass (`test/key-check-budget.test.ts`). It compares nothing when: the tips differ before or after; `/rules` is a 404 or names no `switch_on_height`,
