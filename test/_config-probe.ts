@@ -18,4 +18,6 @@ process.stdout.write(JSON.stringify({
   maxSubKeys: CFG.maxSubKeys,
   maxStreamBuffer: CFG.maxStreamBuffer,
   keyRules: CFG.keyRules,
+  keyCheckMax: CFG.keyCheckMax,
+  keyCheckBudgetMs: CFG.keyCheckBudgetMs,
 }));

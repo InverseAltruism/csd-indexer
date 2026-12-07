@@ -80,7 +80,7 @@ test("HAPPY PATH: a node at the index's tip that agrees: every author and a samp
   assert.deepEqual(kc.compared.disagreements, []);
   assert.equal(kc.compared.disagreement_count, 0);
   assert.equal(kc.compared.checked, 2 + KEY_CHECK_SAMPLE, "A and B, whose record binds nothing, and the sample");
-  assert.deepEqual(keyPaths.slice(0, 2), [B, A], "the authors in the order of their first record");
+  assert.deepEqual(keyPaths.filter((a) => a === A || a === B), [A, B], "the authors, newest record first");
   assert.equal(new Set(keyPaths).size, keyPaths.length);
 });
 
@@ -90,8 +90,8 @@ test("a node that binds otherwise is a disagreement in /health, and the index go
   const kc = await keyCheck();
   assert.equal(kc.skipped, null);
   assert.deepEqual(kc.compared.disagreements, [
-    { address: B, index: null, node: { commitment: KB, txid: RB1.txid, height: 1 } },
     { address: A, index: BOUND.get(A), node: { commitment: KB, txid: RA.txid, height: 2 } },
+    { address: B, index: null, node: { commitment: KB, txid: RB1.txid, height: 1 } },
   ]);
   assert.equal(kc.compared.disagreement_count, 2);
   const b3 = block(b2, "kc3", [cb("3")]);
@@ -110,7 +110,9 @@ test("/health lists the first disagreements and counts every one", async () => {
   assert.equal(kc.compared.disagreement_count, 2 + KEY_CHECK_SAMPLE);
   assert.ok(KEY_CHECK_LIST_MAX < 2 + KEY_CHECK_SAMPLE);
   assert.equal(kc.compared.disagreements.length, KEY_CHECK_LIST_MAX);
-  assert.deepEqual(kc.compared.disagreements.slice(0, 2).map((d: { address: string }) => d.address), [B, A]);
+  const listed = kc.compared.disagreements.map((d: { address: string }) => d.address);
+  assert.ok(listed.includes(A) && listed.includes(B), "both authors are among the first listed");
+  assert.ok(listed.indexOf(A) < listed.indexOf(B), "the newest record first");
 });
 
 test("a record above the node's tip is in a block it has not settled: not compared, no false alarm", async () => {
@@ -168,4 +170,20 @@ test("a node that is not a source, counts from another K, sits at another tip or
   await syncOnce();
   await checkKeysOnce();
   assert.equal((await keyCheck()).skipped, null, "compared again once the index has the node's tip");
+});
+
+test("a key record row the fold cannot read is counted in keyCheck.compared, and the run still compares", async () => {
+  NODE_KEYS = new Map(BOUND);
+  await checkKeysOnce();
+  assert.equal((await keyCheck()).compared.records_unreadable, 0, "HAPPY PATH: every row readable");
+  // A record by OTHERS[0] (it spends genesis output 2) names a payload_hash of two bytes, which a node never writes.
+  const top = CHAIN[CHAIN.length - 1]!;
+  CHAIN = [...CHAIN, block(top, "kc-unreadable", [cb("unreadable"), rec("kc-rb-bad", 2, "0x1234")])];
+  await syncOnce();
+  await checkKeysOnce();
+  const kc = await keyCheck();
+  assert.equal(kc.skipped, null, String(kc.skipped));
+  assert.equal(kc.compared.at_height, CHAIN[CHAIN.length - 1]!.height);
+  assert.equal(kc.compared.records_unreadable, 1);
+  assert.deepEqual(kc.compared.disagreements, [], "its author is compared unbound, as the node binds it");
 });

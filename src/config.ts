@@ -111,6 +111,13 @@ export const CFG = {
   keyRules: keyRules(),
   // Seconds between two runs of the comparison with the node's /key (src/keycheck.ts), in the `run` loop.
   keyCheckSecs: num("CSD_KEY_CHECK_SECS", 600),
+  // Addresses with a key record one run compares at most: half the newest by their last record, half a slice of the
+  // rest in address order that moves on each run; the random sample of addresses without a record comes on top. At
+  // least 2, so each half has one; a smaller or fractional value below 2 takes the default.
+  keyCheckMax: wholeAtLeast(num("CSD_KEY_CHECK_MAX", 256), 2, 256),
+  // Milliseconds one run may take, the node's reads included; past it the run reports what it compared. The default is
+  // a quarter of the 120 s block interval.
+  keyCheckBudgetMs: num("CSD_KEY_CHECK_BUDGET_MS", 30_000),
 };
 
 export function host(): string { return CFG.listen.split(":")[0] || "127.0.0.1"; }
@@ -128,6 +135,8 @@ function checkpointFileUnusable(file: string, why: string): void {
   console.warn(`[config] CSD_INDEX_CHECKPOINT_FILE ${file}: ${why}; checkpoint floor is the built-in ${CHECKPOINT_FLOOR_DEFAULT}`);
 }
 function env(k: string, d: string): string { return process.env[k] ?? d; }
+/** `v` rounded down when that is at least `min`, else the default `d`. */
+function wholeAtLeast(v: number, min: number, d: number): number { return Math.floor(v) >= min ? Math.floor(v) : d; }
 /** A height setting: null when unset or empty, else its decimal digits as a safe integer; anything else throws. */
 function heightOrNull(k: string): number | null {
   const raw = (process.env[k] ?? "").trim();

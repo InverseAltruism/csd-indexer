@@ -21,7 +21,7 @@ process.env.CSD_INDEX_FROM = "0";
 const rpc = await import("../src/rpc.js");
 const { writeBlock } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");
-const { allKeys } = await import("../src/keys.js");
+const { foldKeys, keyTopicRows } = await import("../src/keys.js");
 test.after(async () => { node.close(); await closeDb(); });
 
 type Case = (typeof KEY_RECORD_FOLD_CASES)[number];
@@ -87,7 +87,7 @@ for (const c of KEY_RECORD_FOLD_CASES) {
       assert.ok(read, `the mock node serves height ${b.height}`);
       await writeBlock(read, true);
     }
-    const got = (await allKeys(c.rules))!.keys;
+    const got = foldKeys(await keyTopicRows(), c.rules);
     const bound = [...got].filter(([, k]) => k.key).map(([address, k]) => {
       const rec = k.records.find((r) => r.binds && r.txid === k.key!.txid)!;
       return { address, commitment: k.key!.commitment, txid: k.key!.txid, height: k.key!.height, pos: rec.pos };

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.18
+
+Operator: the first start builds one index, `idx_prop_domain_proposer` on `proposals(domain, proposer, height)`, in the
+start's DDL transaction on either backend (on Postgres it holds a SHARE lock on `proposals` while it builds, as the
+feed indexes do; the table is small). Two new settings, both optional: `CSD_KEY_CHECK_MAX` (256) and
+`CSD_KEY_CHECK_BUDGET_MS` (30000); a cap below 2 takes the default. Rollback is a checkout of the release before, which
+leaves the index in place and does not read it.
+
+- The key check (`npm run run-all`) is bounded per run and no longer holds the sync loop. It asks the node about at
+  most `CSD_KEY_CHECK_MAX` addresses with a key record: half with the newest record, half the next ones in address
+  order after where the previous run's answers stopped, from the start again at the end; a process starts that
+  cursor at a random address. It asks slice, newest and sample addresses in turn, the list that leads moving on each
+  run, so a run cut short still moves on, and every address is reached in turn. A run reads only from the backend
+  that was active when it began. It adds 16 addresses with no key record. Every node read has a timeout of
+  what is left of `CSD_KEY_CHECK_BUDGET_MS`, and the loop stops at it; a run that reaches the budget reports what it
+  compared (`keyCheck.compared.budget_spent`), and one that compared nothing is reported as skipped and leaves the
+  last comparison in `/health`. The sync loop starts a run when one is due and does not wait for it. It folds only
+  the chosen addresses' records. Before, a run asked about every address with a key record, one after another,
+  inside the sync loop, and folded the whole topic first. `keyCheck.compared` adds `authors_total`, `selected` and
+  `records_unreadable`.
+- The random sample of the check is drawn from addresses with no key record. Before 0.3.18 it could not draw an
+  author, because every author was asked about; with the cap, an author the run did not choose would have been
+  compared against a binding the run had not folded.
+- `GET /key/:a` lists at most the first 1,000 key records of the address and adds `records_total` and `records_cut`
+  (true when the list stops before the last record). `key` is still folded from every record. No field is removed or
+  changed. One address's records are now a seek on the new index; before, the read walked every row of the topic.
+- `/exposure` keeps no record list while it folds the whole topic.
+- A key record row whose `payload_hash` is not 32 bytes is counted (`records_unreadable` on `/key/:a`, `/exposure` and
+  the check) and left out. Before, one such row made `/key/:a` of its author and `/exposure` answer 500 and every
+  check run fail. A node writes a `payload_hash` as 32 bytes; only a backend that writes otherwise can store one.
+- A txid the node writes in upper case, an input's txid and an attestation's `proposal_id` are stored in lowercase, so
+  one transaction is one row, an attestation is listed under its proposal, and both compare equal to the node's
+  lowercase answer.
+
 ## 0.3.17
 
 Operator: nothing to migrate; the key map is folded from the stored proposals, so a start adds no table and no

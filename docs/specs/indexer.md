@@ -158,8 +158,8 @@ or in Postgres.
 
 `README.md` "Run your own" lists the settings an operator usually sets: `CSD_RPC`, `CSD_INDEX_DB`, `CSD_INDEX_PG`,
 `CSD_INDEX_PG_SCHEMA`, `CSD_INDEX_PG_POOL`, `CSD_INDEX_LISTEN`, `CSD_INDEX_FROM`, `CSD_CONFIRMATIONS_FINAL`,
-`CSD_INDEX_CHECKPOINT_FLOOR`, `CSD_INDEX_CHECKPOINT_FILE`, `CSD_KEY_RECORDS_FROM`, `CSD_PQ_HEIGHT` and
-`CSD_KEY_CHECK_SECS` (`test/docs-env.test.ts` checks that table and the Dockerfile against `src/config.ts`). The others `src/config.ts`
+`CSD_INDEX_CHECKPOINT_FLOOR`, `CSD_INDEX_CHECKPOINT_FILE`, `CSD_KEY_RECORDS_FROM`, `CSD_PQ_HEIGHT`,
+`CSD_KEY_CHECK_SECS`, `CSD_KEY_CHECK_MAX` and `CSD_KEY_CHECK_BUDGET_MS` (`test/docs-env.test.ts` checks that table and the Dockerfile against `src/config.ts`). The others `src/config.ts`
 reads:
 
 | Setting | Default | Meaning |
@@ -180,6 +180,8 @@ reads:
 | `CSD_INDEX_MAX_SUB` | 1000 | subscription keys per WS client and category |
 | `CSD_INDEX_MAX_SSE_BUFFER` | 4194304 | bytes of outbound buffer per SSE or WS connection |
 | `CSD_KEY_CHECK_SECS` | 600 | seconds between two runs of the key check (in `run`) |
+| `CSD_KEY_CHECK_MAX` | 256 | addresses with a key record one run of the key check compares at most; below 2 (one half of the split empty) the default |
+| `CSD_KEY_CHECK_BUDGET_MS` | 30000 | milliseconds one run of the key check may take, a quarter of the 120 s block interval |
 | `CSD_CONFIRMATIONS_DISPLAY` | 3 | read, consulted by nothing |
 | `CSD_INDEX_BATCH` | 200 | read, consulted by nothing |
 
@@ -333,8 +335,16 @@ expiry fits 32 bits (csd-light `keyRecordCommitment`); its author is the row's `
 spends (Authors, above), and it has a place at each height and position a block holds it: its `txs` row's and every
 `tx_repeats` row's. A record is held twice when it spent a coinbase output that a repeated coinbase made again; the
 node applies each occurrence, and so does the map (`test/key-map.test.ts`). `tx_repeats` has no index on `txid`: its
-rows come only from repeated coinbases and what spends them, which only miners make. `src/keys.ts` reads the places of
-the domain's rows in chain order, leaves out a row with no author, and folds them with csd-light's `applyKeyRecords`
+rows come only from repeated coinbases and what spends them, which only miners make. One address's rows are a seek on
+`idx_prop_domain_proposer` (`proposals(domain, proposer, height)`, `KEY_INDEX_DDL`, built at start like every index)
+and a key lookup in `txs` per row (`test/key-plan.test.ts` pins the plan on both backends). `/key/:a` folds every
+record of the address and lists the first `KEY_RECORDS_MAX` (1,000), with `records_total` and `records_cut`;
+`/exposure` folds the whole topic and keeps no record list. A row the fold refuses (csd-light's `keyRecordCommitment`
+throws on a `payload_hash` that is not 32 bytes, which our node never writes: it is a 32-byte array printed as 0x
+and 64 hex digits) is counted as `records_unreadable` and left out, so it takes no other record or route down
+(`test/key-map.test.ts`). `src/rpc.ts` `blockByHeight` lowercases a transaction's txid, its inputs' txids and an
+attestation's `proposal_id`, so the store compares and joins ids as one text (`test/txid-case.test.ts`). `src/keys.ts` reads the places of the domain's rows in
+chain order, leaves out a row with no author, and folds them with csd-light's `applyKeyRecords`
 under `CFG.keyRules`
 (K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, parsed and checked against the fold's own rule check at start;
 a value that is not a height or a pair no node build can have stops the start). Nothing is stored apart from the rows,
@@ -347,18 +357,34 @@ the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases th
 `writeBlock` and the fold, and the refused rule pairs through a start; `test/key-map.test.ts` runs a chain through
 `syncOnce`, the routes, a reorganization and `/exposure`; `test/key-map-floor.test.ts` a record with no author.
 
-The key check (`src/keycheck.ts`) reads the node's `/tip`, folds the map at the index's tip in one snapshot, and goes on
-only when the two tips are one block. It reads `/rules` and goes on only when its `switch_on_height` is H. It asks
-`/key/<addr>` for every address with a key record, in the order of its
-first record, and for `KEY_CHECK_SAMPLE` (16) other addresses of `address_totals` drawn at random, then reads `/tip`
-again. It compares nothing when: the tips differ before or after; `/rules` is a 404 or names no `switch_on_height`,
+The key check (`src/keycheck.ts`) reads the node's `/tip`, chooses its addresses at the index's tip in one snapshot,
+and goes on only when the two tips are one block. It chooses up to `CSD_KEY_CHECK_MAX` addresses with a key record: half
+with the newest record (`MAX(height)` per author) and half the next addresses in address order after the last one the
+previous comparing run had answered, from the first address again at the end (`topicAuthors`); a process starts that
+cursor at a random address. It folds only their records, and adds `KEY_CHECK_SAMPLE` (16) addresses of
+`address_totals` with no key record, drawn at random, whose binding is null without a fold. It reads `/rules` and goes
+on only when its `switch_on_height` is H. It asks `/key/<addr>` for one slice address, one of the newest and one of
+the sample in turn, the list that leads moving on each run and the newest starting where the last run's answered
+newest left off, then reads `/tip` again. A run cut short therefore moves both the slice and the newest on, every
+author is asked about within a bounded number of runs that each get two answers, and a node that answers one read per
+run still gets each list asked first in turn. Every read of a run, its first `/tip` to its last, goes to the backend
+that was active when the run began, so a sync pass that switches backends meanwhile cannot mix two nodes in one
+comparison (`test/key-check-backend.test.ts`). Every node read has a timeout of what is left of `CSD_KEY_CHECK_BUDGET_MS` less a
+reserve (2 s, or a quarter of the budget) for that last `/tip`, and the loop over addresses stops once the budget is
+spent; a read whose timeout the budget set (less than `CSD_RPC_TIMEOUT`) and that times out ends the loop
+with what was compared (`budget_spent`), decided from that timeout and not from the clock after it, which a timer can
+leave a hair before the deadline. A run that compared no
+address is reported as nothing compared and leaves the last comparison. The sync loop starts a run when one is due
+and none runs (`startKeyCheckWhenDue`) and does not wait on it, so a slow store read or node read of the check holds
+no sync pass (`test/key-check-budget.test.ts`). It compares nothing when: the tips differ before or after; `/rules` is a 404 or names no `switch_on_height`,
 or names another than H; a `/key` answer is a 404 or names no `key_records_from` (a node release without key state,
 which is not a source); `key_records_from` differs from K; an answer names a tip
 other than the index's; or the node does not answer. A binding the node shows above the tip is in a block it has not
 settled and is not compared. Each disagreement is counted (`disagreement_count`); the first `KEY_CHECK_LIST_MAX` (10),
 as `{ address, index, node }`, are logged and listed in `/health` `keyCheck.compared` (`/health` is public), and a
 summary line names the count when there are more. A later run that compares nothing leaves the last comparison in
-place; the indexer never stops on it, so a disagreement is the watchdog's to read. The node keeps no earlier commitments, so the list stays the indexer's alone
+place; the indexer never stops on it, so a disagreement is the watchdog's to read. The node keeps no earlier
+commitments, so the list stays the indexer's alone
 (`test/key-check.test.ts`).
 
 sqlite dbTx isolation. BEGIN..COMMIT atomicity against HTTP readers holds only because every await inside a dbTx
