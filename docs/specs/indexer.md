@@ -39,8 +39,16 @@ or later).
     backend it fails the pass (`test/rpc-tip-height.test.ts`).
   - The route delta cap grows with the local tip's age at `CSD_RPC_BLOCK_SECS` (120) per block; the tip-header fetch
     for a contender times out after `CSD_RPC_POW_TIMEOUT` (5000 ms).
-  - Every serial-poll read is bounded by an AbortSignal timeout (`CSD_RPC_TIMEOUT`, 10 s), so a backend that stalls
-    `/block` cannot wedge the loop.
+  - Every serial-poll read is bounded by an AbortSignal timeout, so a backend that stalls `/block` cannot wedge the
+    loop. A state read (`/block/height/:h`, `/key/:addr`) waits `CSD_RPC_TIMEOUT` (25 s), above upstream's settle
+    wait: from its `aefb6dc` a node holds such a read up to 20 s while it applies blocks, then answers or says busy.
+    `/tip` and `/rules`, which the node answers at once, wait 5 s (the selection probe's timeout), or `CSD_RPC_TIMEOUT`
+    when that is shorter (`tipTimeoutMs`), so a node that answers its tip and hangs on blocks holds a pass by its block
+    reads only. A busy answer to the sync pass's `/tip` ends the pass as busy, as on a block read.
+  - A busy answer is a 503 whose body has `ok: false` and either the code `SCAN_BUSY` or `SCAN_TASK_FAILED` (the load
+    shed or failed task of a chain walk, as on `/block/height/:h` when the node's height index is stale) or no code
+    (upstream's settle wait, `busy: blocks are being applied`). `getJson` and `nodeRead` throw `NodeBusyError` for
+    it; any other 503 stays a failed read (`test/node-busy.test.ts`).
 - `src/db.ts`: one async `Store` interface with two backends, selected only by `CFG.pg` (`store()`).
   - `SqliteStore` is node:sqlite's `DatabaseSync` in WAL mode. `PgStore` is a pg Pool with `?` to `$n` translation and
     exact int8 and NUMERIC parsers. A reader's store call fails fast with "indexer db pool saturated" once
@@ -94,7 +102,8 @@ or later).
   `safeValue`, `safeEpoch` and `clampInt`.
 - `src/decode.ts`: the address from a script_pubkey (csd-crypto's, re-exported), tx classification (Coinbase,
   Propose, Attest, Transfer), and `storableText`, the stored form of a Propose's domain and uri. Nothing reads a
-  signature area.
+  signature area, a coinbase's included: the miner's text, which the node shows after 41 bytes when byte 8 is 1 (the
+  layout of H), is neither stored nor served, so that layout changes nothing here.
 - `src/merkle.ts`: Electrum-format merkle proofs built with csd-codec's `merkleBranch` (the same function the L0 light
   client folds). It returns the PoW-committed header root, never a self-recomputed one: a block stored without a
   header root gives no proof (`test/indexer.test.ts`).
@@ -168,7 +177,7 @@ reads:
 | `CSD_INDEX_POLL` | 15 | seconds between sync passes |
 | `CSD_STALE_SECS` | 600 | seconds since the tip block's time before `/health` reports `stale` |
 | `CSD_INDEX_WORK_GUARD` | on | `0` turns the chainwork regression guard off |
-| `CSD_RPC_TIMEOUT` | 10000 | milliseconds before a serial-poll node read is aborted |
+| `CSD_RPC_TIMEOUT` | 25000 | milliseconds before a node state read (`/block/height`, `/key`) is aborted; above a node's 20 s settle wait; `/tip` and `/rules` wait 5000 or this when shorter |
 | `CSD_RPC_WORK_ESCAPE` | 20 | cycles the active backend may stay below the best chainwork before a forced switch |
 | `CSD_RPC_MAX_AHEAD` | 128 | ROUTE-1 delta cap: blocks a contender may claim beyond the local tip |
 | `CSD_RPC_MAX_EASE` | 16 | ROUTE-1 ease factor: how much easier than the local target a contender's tip may be |
@@ -203,7 +212,10 @@ but not taller, possible under LWMA) by walking down to the last converged hash;
 taller block with a mismatched prev. Both call `unwindAbove(ancestor)`: DELETE above the ancestor on every table,
 un-spend outputs whose spender was orphaned, reset the tip meta, emit a reorg event, replay forward. Never unwind on
 absence of evidence (a null block from the node aborts the pass); deep reorgs follow to the scan floor instead of
-throwing.
+throwing. A busy answer to any block read of the pass (`NodeBusyError`) ends the pass at that read: nothing is written
+from it, the pass reports what it wrote before, and the next poll asks again; the first busy pass of a stretch and
+the first pass after it log one line each. Before, a busy answer was a block the node does not hold, and the tip
+window's walk went on asking the busy node for each height of the window (`test/node-busy.test.ts`).
 
 ## 4. API: maintainer notes
 
@@ -213,6 +225,15 @@ The endpoint list for integrators is `README.md` "The API"; keep it in step with
   `/address/:a[/txs|/txs/chain/:last]` with a (height, txid) keyset cursor; `/address/:a/utxo` in pages of 1,000 with
   an `after=<height>:<txid>:<vout>` keyset (`test/address-utxo.test.ts`); `chain_stats.utxo_count` on `/address/:a`,
   which the explorer shows instead of reading `/utxo`; `/tx/:id/merkle-proof`.
+- Waiting rewards, only with `CSD_PQ_HEIGHT` (H) set: a `/utxo` row carries `waiting` and `chain_stats` carry `waiting`
+  (`queries.ts` `rewardWaits`: the block after the tip is at H or above and below the reward's height plus
+  `COINBASE_MATURITY`, 100). The page reads, in its one statement, whether each row's transaction is a coinbase and the
+  tip (`UTXO_PAGE_MARKED_SQL`, the same seek on `idx_out_addr_unspent`, `test/address-utxo.test.ts`); `/address/:a`
+  reads its totals row and the address's unspent outputs of the last 100 blocks in one `snapshot()`. With H unset both
+  answers are as before, field for field (`test/address-utxo.test.ts`, `test/reward-wait.test.ts`). A repeated
+  coinbase keeps its first height here (first occurrence) where the node's coin takes the later one; repeats are
+  historical, far below any H. `COINBASE_MATURITY` is a copy until the pinned csd-codec exports it
+  (`test/reward-wait.test.ts` fails once it does).
 - CSD extras: `/domains`; `/domain/:d/proposals`; `/proposal/:id[/attestations]`, keyset-paginated, which is how the
   CairnX resolver fetches complete attestation lists; `/blocks/at-or-after/:time` (the lowest height whose time is at
   or after, over `idx_blocks_time`); `/proposals` and `/attestations` (chain order, a snapshot block `at` and an
@@ -358,29 +379,36 @@ the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases th
 `syncOnce`, the routes, a reorganization and `/exposure`; `test/key-map-floor.test.ts` a record with no author.
 
 The key check (`src/keycheck.ts`) reads the node's `/tip`, chooses its addresses at the index's tip in one snapshot,
-and goes on only when the two tips are one block. It chooses up to `CSD_KEY_CHECK_MAX` addresses with a key record: half
+and goes on only when the two tips are one block (an answer read after it names the node's tip in any case). It chooses up to `CSD_KEY_CHECK_MAX` addresses with a key record: half
 with the newest record (`MAX(height)` per author) and half the next addresses in address order after the last one the
 previous comparing run had answered, from the first address again at the end (`topicAuthors`); a process starts that
 cursor at a random address. It folds only their records, and adds `KEY_CHECK_SAMPLE` (16) addresses of
 `address_totals` with no key record, drawn at random, whose binding is null without a fold. It reads `/rules` and goes
 on only when its `switch_on_height` is H. It asks `/key/<addr>` for one slice address, one of the newest and one of
 the sample in turn, the list that leads moving on each run and the newest starting where the last run's answered
-newest left off, then reads `/tip` again. A run cut short therefore moves both the slice and the newest on, every
+newest left off, then, when it compared an answer that names no tip, reads `/tip` again. A run cut short therefore moves both the slice and the newest on, every
 author is asked about within a bounded number of runs that each get two answers, and a node that answers one read per
 run still gets each list asked first in turn. Every read of a run, its first `/tip` to its last, goes to the backend
 that was active when the run began, so a sync pass that switches backends meanwhile cannot mix two nodes in one
 comparison (`test/key-check-backend.test.ts`). Every node read has a timeout of what is left of `CSD_KEY_CHECK_BUDGET_MS` less a
 reserve (2 s, or a quarter of the budget) for that last `/tip`, and the loop over addresses stops once the budget is
-spent; a read whose timeout the budget set (less than `CSD_RPC_TIMEOUT`) and that times out ends the loop
+spent; a read whose timeout the budget set (less than the read's own, 5 s for `/tip` and `/rules`, `CSD_RPC_TIMEOUT`
+for `/key`) and that times out, also while the body of a 503 is read, ends the loop
 with what was compared (`budget_spent`), decided from that timeout and not from the clock after it, which a timer can
-leave a hair before the deadline. A run that compared no
+leave a hair before the deadline. A busy answer to `/key` ends the loop with what was compared too, and is never a
+disagreement; busy at `/tip` or `/rules`, or before any address was compared, the run is skipped with the reason
+"answered busy ...: asked again at the next run". A run that compared no
 address is reported as nothing compared and leaves the last comparison. The sync loop starts a run when one is due
 and none runs (`startKeyCheckWhenDue`) and does not wait on it, so a slow store read or node read of the check holds
-no sync pass (`test/key-check-budget.test.ts`). It compares nothing when: the tips differ before or after; `/rules` is a 404 or names no `switch_on_height`,
-or names another than H; a `/key` answer is a 404 or names no `key_records_from` (a node release without key state,
-which is not a source); `key_records_from` differs from K; an answer names a tip
-other than the index's; or the node does not answer. A binding the node shows above the tip is in a block it has not
-settled and is not compared. Each disagreement is counted (`disagreement_count`); the first `KEY_CHECK_LIST_MAX` (10),
+no sync pass (`test/key-check-budget.test.ts`). An answer that names its tip (upstream's node since `aefb6dc`, which answers from settled state) is compared at that
+tip: it must be the index's, and the first answer that names another ends the loop with what was compared, since the
+node's tip has moved on; a binding above that tip is a disagreement, a node at odds with itself. An answer that names
+no tip is compared only when the node's `/tip` before and after the run equals the index's, and a binding it shows
+above the tip is in a block the node has not settled and is not compared. It compares nothing when: the tips differ
+before, or after a run with an answer that names no tip; `/rules` is a 404 or names no `switch_on_height`, or names
+another than H; a `/key` answer is a 404 or names no `key_records_from` (a node release without key state, which is
+not a source); `key_records_from` differs from K; the first answer names a tip other than the index's; or the node
+does not answer. Each disagreement is counted (`disagreement_count`); the first `KEY_CHECK_LIST_MAX` (10),
 as `{ address, index, node }`, are logged and listed in `/health` `keyCheck.compared` (`/health` is public), and a
 summary line names the count when there are more. A later run that compares nothing leaves the last comparison in
 place; the indexer never stops on it, so a disagreement is the watchdog's to read. The node keeps no earlier

@@ -3,7 +3,7 @@
 //
 // Integer columns arrive from the store as number-when-exact / bigint-past-2^53 (see
 // db.ts); amt() turns the big ones into decimal strings so JSON never sees a BigInt.
-import { store, joinSum } from "./db.js";
+import { store, joinSum, snapshot } from "./db.js";
 
 export interface BlockRow { height: number; hash: string; prev: string; merkle: string; time: number; bits: number; nonce: number; version: number; tx_count: number; chainwork: string; }
 export interface TxRow { txid: string; height: number; pos: number; app_type: string; signer: string | null; fee: number; time: number; n_in: number; n_out: number; coinbase: number; miner: string | null; }
@@ -156,23 +156,63 @@ export async function addressTxidHeight(addr: string, txid: string): Promise<num
 export const UTXO_PAGE = 1000;
 export interface UtxoCursor { height: number; txid: string; vout: number }
 const UNSPENT_OF = "addr=? AND COALESCE(spent_txid, '') = ''";
-export const UTXO_PAGE_SQL = `SELECT * FROM outputs WHERE ${UNSPENT_OF} ORDER BY height, txid, vout LIMIT ?`;
-export async function addressUtxos(addr: string, after: UtxoCursor | null): Promise<OutRow[]> {
+// With H named a row also carries what decides whether it waits: whether its transaction is a coinbase, and the tip.
+const REWARD_COLS = ", (SELECT coinbase FROM txs WHERE txs.txid = outputs.txid) AS from_coinbase, (SELECT MAX(height) FROM blocks) AS tip_height";
+const utxoPageSql = (marks: boolean, cursor: boolean) =>
+  `SELECT *${marks ? REWARD_COLS : ""} FROM outputs WHERE ${UNSPENT_OF}` +
+  (cursor ? " AND height >= ? AND (height > ? OR (height = ? AND (txid > ? OR (txid = ? AND vout > ?))))" : "") +
+  " ORDER BY height, txid, vout LIMIT ?";
+export const UTXO_PAGE_SQL = utxoPageSql(false, false);
+export const UTXO_PAGE_MARKED_SQL = utxoPageSql(true, false);
+
+// From H a block reward is spendable COINBASE_MATURITY blocks after its block, judged by the height of the next block,
+// also for a reward mined before H (the node's COINBASE_MATURITY); before H nothing waits. The pinned csd-codec does not
+// export it yet; test/reward-wait.test.ts fails once it does, so this copy gives way to the import.
+export const COINBASE_MATURITY = 100;
+/** Whether the block after `tip` cannot spend a reward of block `height`, under H `pqHeight`. */
+export function rewardWaits(height: number, tip: number, pqHeight: number): boolean {
+  const next = tip + 1;
+  return next >= pqHeight && next < height + COINBASE_MATURITY;
+}
+type RewardCols = { from_coinbase?: number | bigint | null; tip_height?: number | bigint | null };
+const waits = (r: { height: number } & RewardCols, pqHeight: number): boolean =>
+  Number(r.from_coinbase) === 1 && r.tip_height != null && rewardWaits(Number(r.height), Number(r.tip_height), pqHeight);
+
+/** One page of the address's unspent outputs. With H named (`pqHeight`) each row says whether it is a reward the next
+ *  block cannot spend (`waiting`); without, the rows are as before. */
+export async function addressUtxos(addr: string, after: UtxoCursor | null, pqHeight: number | null = null): Promise<(OutRow & { waiting?: boolean })[]> {
   const a = addr.toLowerCase();
+  const sql = utxoPageSql(pqHeight != null, after != null);
   const rows = after == null
-    ? await store().all<OutRow>(UTXO_PAGE_SQL, a, UTXO_PAGE)
-    : await store().all<OutRow>(
-      `SELECT * FROM outputs WHERE ${UNSPENT_OF} AND height >= ? AND (height > ? OR (height = ? AND (txid > ? OR (txid = ? AND vout > ?)))) ` +
-      "ORDER BY height, txid, vout LIMIT ?", a, after.height, after.height, after.height, after.txid, after.txid, after.vout, UTXO_PAGE);
-  return rows.map((r) => ({ ...r, value: amt(r.value as never) }));
+    ? await store().all<OutRow & RewardCols>(sql, a, UTXO_PAGE)
+    : await store().all<OutRow & RewardCols>(sql, a, after.height, after.height, after.height, after.txid, after.txid, after.vout, UTXO_PAGE);
+  if (pqHeight == null) return rows.map((r) => ({ ...r, value: amt(r.value as never) }));
+  return rows.map((r) => {
+    const { from_coinbase: _c, tip_height: _t, ...row } = r;
+    return { ...row, value: amt(r.value as never), waiting: waits(r, pqHeight) };
+  });
 }
 // One primary-key read of address_totals (db.ts), the table the block writer keeps equal to the aggregate over the
-// address's outputs and address_history rows, so the cost does not grow with the address's output count.
-export async function addressStats(addr: string): Promise<{ funded: number | string; spent: number | string; balance: number | string; tx_count: number; utxo_count: number }> {
-  const r = await store().get<Record<"unspent" | "funded_hi" | "funded_lo" | "spent_hi" | "spent_lo" | "txs", number | bigint>>(
-    "SELECT unspent, funded_hi, funded_lo, spent_hi, spent_lo, txs FROM address_totals WHERE addr=?", addr.toLowerCase());
-  const funded = joinSum(r?.funded_hi, r?.funded_lo), spent = joinSum(r?.spent_hi, r?.spent_lo);
-  return { funded: amt(funded), spent: amt(spent), balance: amt(funded - spent), tx_count: Number(r?.txs ?? 0), utxo_count: Number(r?.unspent ?? 0) };
+// address's outputs and address_history rows, so the cost does not grow with the address's output count. With H named
+// it adds `waiting`, the part of the balance in rewards the next block cannot spend, read in the same snapshot from the
+// address's unspent coinbase outputs of the last COINBASE_MATURITY blocks.
+export async function addressStats(addr: string, pqHeight: number | null = null): Promise<{ funded: number | string; spent: number | string; balance: number | string; tx_count: number; utxo_count: number; waiting?: number | string }> {
+  const a = addr.toLowerCase();
+  const totals = async () => {
+    const r = await store().get<Record<"unspent" | "funded_hi" | "funded_lo" | "spent_hi" | "spent_lo" | "txs", number | bigint>>(
+      "SELECT unspent, funded_hi, funded_lo, spent_hi, spent_lo, txs FROM address_totals WHERE addr=?", a);
+    const funded = joinSum(r?.funded_hi, r?.funded_lo), spent = joinSum(r?.spent_hi, r?.spent_lo);
+    return { funded: amt(funded), spent: amt(spent), balance: amt(funded - spent), tx_count: Number(r?.txs ?? 0), utxo_count: Number(r?.unspent ?? 0) };
+  };
+  if (pqHeight == null) return await totals();
+  return await snapshot(async () => {
+    const t = await totals();
+    const young = await store().all<{ height: number; value: number | bigint } & RewardCols>(
+      `SELECT height, value${REWARD_COLS} FROM outputs WHERE ${UNSPENT_OF} AND height > (SELECT MAX(height) FROM blocks) - ?`, a, COINBASE_MATURITY);
+    let waiting = 0n;
+    for (const r of young) if (waits(r, pqHeight)) waiting += BigInt(r.value);
+    return { ...t, waiting: amt(waiting) };
+  });
 }
 
 // Coinbase lifetime totals read from the maintained coinbase_totals table (db.ts), one row per address, with

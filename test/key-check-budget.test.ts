@@ -7,6 +7,7 @@
 // - the sync loop starts a run and does not wait on it, however long its store reads take;
 // - the sample is drawn from addresses with no key record: an author the run did not choose has a binding it did not
 //   fold.
+// - a 503 whose body is cut off by the budget's timeout ends the run at the budget, as a read that times out does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -17,6 +18,7 @@ import { spyStore } from "./_store-spy.js";
 let CHAIN: Blk[] = [];
 let DELAY_MS = 0, HANG = false;
 let WRONG: string | null = null;   // an address the node binds otherwise
+let STALL_AFTER = Infinity;   // /key reads past this many answer 503 and never finish the body
 let ON_KEY: (() => void) | null = null;   // runs as the node gets a /key read
 const asked: string[] = [];
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref());
@@ -26,6 +28,7 @@ const node = await mockNode(() => CHAIN, async (url) => {
   if (!m) return undefined;
   asked.push(m[1]!);
   ON_KEY?.();
+  if (asked.length > STALL_AFTER) return { status: 503, body: { ok: false, err: "busy" }, stallBody: true };
   if (HANG) await sleep(60_000);
   if (DELAY_MS) await sleep(DELAY_MS);
   const t = CHAIN[CHAIN.length - 1]!;
@@ -214,4 +217,18 @@ test("once the budget is spent the run asks the node about no further address, h
   assert.equal(kc.skipped, null);
   assert.equal(kc.compared!.checked, 1);
   assert.equal(kc.compared!.budget_spent, true);
+});
+
+test("a 503 whose body the budget's timeout cuts off ends the run at the budget, with what it compared", async () => {
+  asked.length = 0;
+  STALL_AFTER = 1;
+  const t0 = Date.now();
+  try { await checkKeysOnce(); } finally { STALL_AFTER = Infinity; }
+  const took = Date.now() - t0;
+  const kc = currentKeyCheck()!;
+  assert.equal(asked.length, 2);
+  assert.equal(kc.skipped, null, String(kc.skipped));
+  assert.equal(kc.compared!.checked, 1, "the first answer is kept");
+  assert.equal(kc.compared!.budget_spent, true);
+  assert.ok(took < 800 + 400, `the run took ${took} ms against a budget of 800`);
 });

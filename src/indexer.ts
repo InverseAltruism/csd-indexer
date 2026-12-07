@@ -585,10 +585,26 @@ async function reconcileTipWindow(tip: number): Promise<number> {
  * writer's connection (db.ts asWriter), so readers cannot refuse or queue it.
  */
 export async function syncOnce(): Promise<IndexResult> {
-  return await asWriter(syncPass);
+  const r: IndexResult = { from: -1, to: -1, tip: -1, blocks: 0, reorgs: 0, reorgDepth: 0 };
+  return await asWriter(async () => {
+    try {
+      const done = await syncPass(r);
+      if (busyLogged) { busyLogged = false; console.warn("[indexer] the node answers again"); }
+      return done;
+    } catch (e) {
+      // A busy node ends the pass at the read it refused; nothing was written from it, and the next poll asks again.
+      if (!(e instanceof rpc.NodeBusyError)) throw e;
+      if (!busyLogged) { busyLogged = true; console.warn(`[indexer] ${e.message}; the pass ends here and the next poll asks again`); }
+      const to = await indexedHeight();
+      return { ...r, from: r.from < 0 ? to + 1 : r.from, to };
+    }
+  });
 }
+// Whether the last pass ended on a busy answer: logged once per stretch of them, not once per poll.
+let busyLogged = false;
 
-async function syncPass(): Promise<IndexResult> {
+/** One pass; `r` holds its counts as it goes, so a pass a busy node ends still reports what it wrote. */
+async function syncPass(r: IndexResult): Promise<IndexResult> {
   // Pick the healthiest backend (node -> miner -> standby by chainwork) for this whole cycle, so a node
   // that fell behind does not stall the projection. Composes with the regression guard below.
   const sel = await rpc.selectBackend();
@@ -597,7 +613,7 @@ async function syncPass(): Promise<IndexResult> {
   const nodeTip = await rpc.tip();
   const tip = nodeTip.height;
   nodeTipHeight = tip;
-  let blocks = 0, reorgs = 0, reorgDepth = 0;
+  r.tip = tip;
 
   // REGRESSION GUARD (2026-07-05 incident). Never reconcile/unwind against a node presenting LESS
   // accumulated chainwork than we have already indexed. A db-loss resync or a lagging node drops its
@@ -630,7 +646,7 @@ async function syncPass(): Promise<IndexResult> {
         } else {
           console.warn(`[indexer] HOLD: own indexed chainwork at h=${top} is unreadable/unparseable (fail-closed); NOT reconciling/unwinding; manual recovery (or CSD_INDEX_WORK_GUARD=0 to override)`);
         }
-        return { from: top + 1, to: top, tip, blocks, reorgs, reorgDepth };
+        return { ...r, from: top + 1, to: top };
       }
       const nodeWork = (() => { try { return BigInt(String(nodeTip.chainwork ?? "0")); } catch { return 0n; } })();
       // HOLD when the node presents LESS work than we have indexed (regression), AND fail CLOSED when we
@@ -639,17 +655,18 @@ async function syncPass(): Promise<IndexResult> {
       if (ourWork > 0n && nodeWork < ourWork) {
         const why = nodeWork <= 0n ? "node chainwork missing/unparseable (fail-closed)" : "node behind on chainwork";
         console.warn(`[indexer] HOLD: ${why} (node h=${tip} w=${nodeWork} vs indexed h=${top} w=${ourWork}); NOT reconciling/unwinding; re-derives forward once the node presents valid, sufficient work`);
-        return { from: top + 1, to: top, tip, blocks, reorgs, reorgDepth };
+        return { ...r, from: top + 1, to: top };
       }
     }
   }
 
   // FIRST reconcile the tip window (catches an equal/lower-height reorg the forward scan can't).
   const reconciled = await reconcileTipWindow(tip);
-  if (reconciled > 0) { reorgs++; reorgDepth = reconciled; }
+  if (reconciled > 0) { r.reorgs++; r.reorgDepth = reconciled; }
   let from = (await indexedHeight()) + 1;
   if (from < CFG.scanFrom) from = CFG.scanFrom;
-  if (tip < from) return { from, to: await indexedHeight(), tip, blocks, reorgs, reorgDepth };
+  r.from = from;
+  if (tip < from) return { ...r, to: await indexedHeight() };
 
   for (let h = from; h <= tip; h++) {
     const blk = await rpc.blockByHeight(h);
@@ -666,7 +683,7 @@ async function syncPass(): Promise<IndexResult> {
         break;
       }
       await unwindAbove(ancestor);   // F11: tip pointer set to `ancestor` ATOMICALLY inside unwindAbove
-      reorgs++; reorgDepth = Math.max(reorgDepth, prevIndexed - ancestor);
+      r.reorgs++; r.reorgDepth = Math.max(r.reorgDepth, prevIndexed - ancestor);
       bus.emitEvent({ kind: "reorg", ancestor, depth: prevIndexed - ancestor });
       h = ancestor; // resume scanning from ancestor+1
       continue;
@@ -681,10 +698,10 @@ async function syncPass(): Promise<IndexResult> {
       break;
     }
     authorHold = null;
-    blocks++;
+    r.blocks++;
     emitBlockEvents(blk, tip, written);
   }
-  return { from, to: await indexedHeight(), tip, blocks, reorgs, reorgDepth };
+  return { ...r, to: await indexedHeight() };
 }
 
 // Emit streaming events only for blocks near the tip (don't flood the firehose during

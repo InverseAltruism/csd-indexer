@@ -14,7 +14,7 @@ process.env.CSD_INDEX_PG_SCHEMA = "t_utxo";
 const { buildApp } = await import("../src/server.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
 const q = await import("../src/queries.js");
-const { UTXO_PAGE, UTXO_PAGE_SQL, amt } = q;
+const { UTXO_PAGE, UTXO_PAGE_SQL, UTXO_PAGE_MARKED_SQL, amt } = q;
 await resetStoreForTests();
 
 const HEAVY = "0x" + "ab".repeat(20);
@@ -132,21 +132,24 @@ test("/address/:a/utxo: the page statement seeks idx_out_addr_unspent in page or
     for (let i = 0; i < 30_000; i++) await d.run(ins, txid(40_000_000 + i), 0, "0x" + (i % 1000).toString(16).padStart(40, "0"), 1, 1000 + i, null, null);
   });
   assert.equal((await q.addressUtxos(MINER, null)).length, 50, "HAPPY PATH: the page holds the address's unspent outputs");
-  if (store().backend === "sqlite") {
-    await store().exec("ANALYZE");
-    const plan = (await store().all<{ detail: string }>(`EXPLAIN QUERY PLAN ${UTXO_PAGE_SQL}`, MINER, UTXO_PAGE)).map((r) => r.detail).join(" | ");
-    assert.match(plan, /USING INDEX idx_out_addr_unspent \(addr=\? AND <expr>=\?\)/, plan);
-    assert.doesNotMatch(plan, /TEMP B-TREE/, plan);
-  } else {
-    const explain = async () => (await store().all<Record<string, string>>(`EXPLAIN ${UTXO_PAGE_SQL}`, MINER, UTXO_PAGE)).map((r) => r["QUERY PLAN"]).join(" | ");
-    // ANALYZE samples: the object's target makes its sample cover this table, so its most-common list holds the
-    // miner's pair after every run (at the default target it fell out in about 1 run of 30, and the plan walked
-    // outputs by height).
-    const target = await store().get<{ t: number }>("SELECT stxstattarget AS t FROM pg_statistic_ext WHERE stxname = 'st_out_addr_unspent' AND stxnamespace = current_schema()::regnamespace");
-    assert.equal(Number(target?.t), 250);
-    await store().exec("ANALYZE outputs");
-    const plan = await explain();
-    assert.match(plan, /Index Scan using idx_out_addr_unspent/, plan);
-    assert.doesNotMatch(plan, /Sort/, plan);
+  // UTXO_PAGE_MARKED_SQL is the page with H named (test/reward-wait.test.ts): the same seek, two keyed reads per row.
+  for (const sql of [UTXO_PAGE_SQL, UTXO_PAGE_MARKED_SQL]) {
+    if (store().backend === "sqlite") {
+      await store().exec("ANALYZE");
+      const plan = (await store().all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, MINER, UTXO_PAGE)).map((r) => r.detail).join(" | ");
+      assert.match(plan, /USING INDEX idx_out_addr_unspent \(addr=\? AND <expr>=\?\)/, plan);
+      assert.doesNotMatch(plan, /TEMP B-TREE/, plan);
+    } else {
+      const explain = async () => (await store().all<Record<string, string>>(`EXPLAIN ${sql}`, MINER, UTXO_PAGE)).map((r) => r["QUERY PLAN"]).join(" | ");
+      // ANALYZE samples: the object's target makes its sample cover this table, so its most-common list holds the
+      // miner's pair after every run (at the default target it fell out in about 1 run of 30, and the plan walked
+      // outputs by height).
+      const target = await store().get<{ t: number }>("SELECT stxstattarget AS t FROM pg_statistic_ext WHERE stxname = 'st_out_addr_unspent' AND stxnamespace = current_schema()::regnamespace");
+      assert.equal(Number(target?.t), 250);
+      await store().exec("ANALYZE outputs");
+      const plan = await explain();
+      assert.match(plan, /Index Scan using idx_out_addr_unspent/, plan);
+      assert.doesNotMatch(plan, /Sort/, plan);
+    }
   }
 });

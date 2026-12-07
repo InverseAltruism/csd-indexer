@@ -44,7 +44,7 @@ docker run -p 8793:8793 -v csd-index:/data -e CSD_RPC=http://host.docker.interna
 | `CSD_INDEX_CHECKPOINT_FLOOR` | *(unset)* | the height below which the index is never unwound: the newest SPV checkpoint your clients ship; wins over the file below |
 | `CSD_INDEX_CHECKPOINT_FILE` | *(unset)* | a file holding that height as one number (e.g. `/path/to/checkpoint`), read at every start; a file that is missing or holds no positive number logs one warning and leaves the floor at `38142`, the floor when neither is set |
 | `CSD_KEY_RECORDS_FROM` | *(unset)* | K, the height key records count from, as the node release that names the fork height gives it; unset, no key record binds |
-| `CSD_PQ_HEIGHT` | *(unset)* | H, the fork height, from which a key record replaces the address's binding; needs K, and K at most H. A value of either that is not a height, or a pair no node release can have, stops the start |
+| `CSD_PQ_HEIGHT` | *(unset)* | H, the fork height, from which a key record replaces the address's binding and a block reward waits 100 blocks (`waiting` on `/address/:a/utxo` and `/address/:a`); needs K, and K at most H. A value of either that is not a height, or a pair no node release can have, stops the start |
 | `CSD_KEY_CHECK_SECS` | `600` | seconds between two comparisons of the key map with the node's `/key` (in `npm run run-all`) |
 | `CSD_KEY_CHECK_MAX` | `256` | addresses with a key record one comparison asks the node about at most; a value below 2 takes the default |
 | `CSD_KEY_CHECK_BUDGET_MS` | `30000` | milliseconds one comparison may take, the node's answers included; past it the comparison reports what it compared |
@@ -96,7 +96,10 @@ Standard explorer endpoints (the widely used Esplora shape, so existing tools wo
   (block height, txid, vout) order; pass `after=<block_height>:<txid>:<vout>` of the last row for the next page, and
   a page shorter than 1,000 is the last (a malformed `after` is 400). A client that reads only the first answer gets
   the first 1,000. The pages are not a snapshot: between calls a new block or a reorg can add, spend or remove rows
-  below or above the cursor.
+  below or above the cursor. With `CSD_PQ_HEIGHT` set, each row also carries `waiting`, true for a block reward the
+  next block cannot spend (from that height a reward is spendable 100 blocks after its block, judged by the height of
+  the next block, rewards mined before it included), and `chain_stats` carry `waiting`, the part of the balance in
+  such rewards; unset, neither field is there.
 - `GET /address/:a/coinbase`: lifetime count and sum of the coinbase outputs paying the address on the indexed
   chain, with `indexed_height`; 400 on a malformed address, 503 on an empty index.
 
@@ -280,10 +283,12 @@ it reads from checked the block. It compares itself with the node's `/key` every
 `CSD_KEY_CHECK_MAX` addresses with a key record (half with the newest record, half a slice of the rest in address
 order that starts at a random address and moves on each run by the addresses the node answered, so every address is
 reached in turn, also when each run is cut short) and 16 addresses with none drawn at random, within
-`CSD_KEY_CHECK_BUDGET_MS`, in the background of the sync loop, only while the node's tip before and after the run, and the tip its
-answers name, equal the index's tip, and only against a node whose `/rules` names `switch_on_height` equal to
+`CSD_KEY_CHECK_BUDGET_MS`, in the background of the sync loop, only against a node whose `/rules` names `switch_on_height` equal to
 `CSD_PQ_HEIGHT` and whose `/key` names `key_records_from` equal to `CSD_KEY_RECORDS_FROM` (a node release without key
-state answers 404 and is not a source). A record the node shows
-above that tip is not compared. A difference is logged and listed in `/health`; the indexer goes on. The node keeps
+state answers 404 and is not a source). An answer that names its tip is compared at that tip, which must be the
+index's; a run the node's tip leaves keeps what it compared. An answer that names no tip is compared only while the
+node's tip before and after the run equals the index's, and a record it shows above that tip is not compared. A node
+that answers busy (503) is asked again at the next run, and a busy block read ends the sync pass until the next poll.
+A difference is logged and listed in `/health`; the indexer goes on. The node keeps
 no list of earlier commitments, so `records` is compared with nothing. A txid or an attestation's `proposal_id` the node writes in
 upper case is stored and served in lowercase. MIT licensed.
