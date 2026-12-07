@@ -100,8 +100,9 @@ is a narrative in `docs/incidents/README.md`.
   `test/checkpoint-floor.test.ts`, `test/config-knob-positive.test.ts`.
 - Never unwind on absence of evidence (incident 3): only a confirmed contiguous hash mismatch justifies an unwind,
   and a null block from the node aborts the pass: below the tip window, the first height the node does not answer ends
-  the walk, so the pass costs a bounded number of reads. `test/reorg-absence-clamp.test.ts`, `test/reorg-e2e.test.ts`,
-  `test/absence-walk-bound.test.ts`.
+  the walk, so the pass costs a bounded number of reads. A busy answer (a 503 with `ok: false` and `SCAN_BUSY`,
+  `SCAN_TASK_FAILED` or no code) is no evidence either: it ends the pass, and the next poll asks again.
+  `test/reorg-absence-clamp.test.ts`, `test/reorg-e2e.test.ts`, `test/absence-walk-bound.test.ts`, `test/node-busy.test.ts`.
 - sqlite dbTx isolation: BEGIN..COMMIT atomicity against HTTP readers holds only because every await inside a dbTx
   callback is a store call (a microtask). Never add a fetch, fs or timer await inside a dbTx callback.
   `test/dbtx-isolation.test.ts`.
@@ -126,7 +127,9 @@ is a narrative in `docs/incidents/README.md`.
   `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`; no table of its own, so unwind, replay and a change of K or H need
   nothing. A K or H that is not a height, or a pair the fold refuses, stops the start. The comparison with the node's
   `/key` counts every disagreement, logs and lists the first 10 in `/health` `keyCheck`, never stops the indexer, and
-  compares only at one tip with a node whose `/rules` names H and whose `/key` names K. A record held at two places
+  compares only at the index's tip with a node whose `/rules` names H and whose `/key` names K: an answer that names
+  its tip at that tip, one that names none while the node's tip before and after the run is the index's. A busy
+  answer is asked again at the next run, never a disagreement. A record held at two places
   counts at each. A run compares at most `CSD_KEY_CHECK_MAX` addresses with a key record plus the sample, takes at
   most `CSD_KEY_CHECK_BUDGET_MS` of node reads, runs beside the sync loop (never awaited by it), reaches every author
   in turn also when cut short, and when it compares nothing leaves the last comparison; `/key/:a` lists at most 1,000

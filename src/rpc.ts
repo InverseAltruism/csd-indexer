@@ -131,12 +131,28 @@ async function contenderEligible(base: string, claimedHeight: number, claimedTip
 // /block/height/:h serially; a backend that answers /tip fast but STALLS /block would otherwise wedge the
 // whole loop indefinitely (no forward progress, no failover). The signal aborts a hung response AND a
 // stalled body read, so getJson throws (caught by the callers: blockByHeight -> null, reachable -> false,
-// tip -> propagates to the poll loop's retry) instead of hanging. Generous by default (CFG.rpcTimeoutMs,
-// >= 10s) so it never fires on a slow-but-honest response = zero healthy-path regression.
+// tip -> propagates to the poll loop's retry) instead of hanging. Generous by default (CFG.rpcTimeoutMs, 25 s,
+// above a node's settle wait) so it never fires on a slow-but-honest response = zero healthy-path regression.
 async function getJson(path: string, timeoutMs = CFG.rpcTimeoutMs, base = ACTIVE): Promise<any> {
   const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`rpc ${path} -> ${res.status}`);
+  if (!res.ok) { await throwIfBusy(path, res); throw new Error(`rpc ${path} -> ${res.status}`); }
   return res.json();
+}
+
+/** The node answered that it cannot read its state now and to ask again later: no statement about what was asked. */
+export class NodeBusyError extends Error {
+  constructor(readonly path: string, readonly reason: string) { super(`rpc ${path} -> 503 busy (${reason})`); }
+}
+// The node's 503 answers that mean "ask again later": the load shed and the failed task of a chain walk (code
+// SCAN_BUSY or SCAN_TASK_FAILED, our nodes and upstream's), and upstream's settle wait on a state read, which names no
+// code (`busy: blocks are being applied`). A 503 with another code, or without `ok: false`, is no such answer.
+const BUSY_CODES = new Set(["SCAN_BUSY", "SCAN_TASK_FAILED"]);
+async function throwIfBusy(path: string, res: Response): Promise<void> {
+  if (res.status !== 503) return;
+  // A 503 whose body is not JSON is not the node's busy answer: the caller's failure path takes it.
+  const body = (await res.json().catch(() => null)) as { ok?: unknown; code?: unknown; err?: unknown } | null;
+  if (body?.ok !== false || (body.code !== undefined && !BUSY_CODES.has(String(body.code)))) return;
+  throw new NodeBusyError(path, String(body.code ?? body.err ?? "busy"));
 }
 
 // A /tip answer's height, or null when it is not a non-negative safe integer. Selection and the sync pass read nothing
@@ -234,9 +250,10 @@ export async function tip(timeoutMs = CFG.rpcTimeoutMs, base = ACTIVE): Promise<
 }
 
 /** `base`'s answer to GET `path` (the key check's /rules and /key/<addr>), the active backend's by default: its status,
- *  and its body when the status is 2xx. */
+ *  and its body when the status is 2xx. Throws NodeBusyError when the node answers busy. */
 export async function nodeRead(path: string, timeoutMs = CFG.rpcTimeoutMs, base = ACTIVE): Promise<{ status: number; body: unknown }> {
   const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) await throwIfBusy(path, res);
   return { status: res.status, body: res.ok ? await res.json() : null };
 }
 
@@ -244,6 +261,8 @@ export async function reachable(): Promise<boolean> {
   try { await getJson("/tip"); return true; } catch { return false; }
 }
 
+/** The node's block at height `h`, or null when it gives none (absence, a failed or malformed read). Throws
+ *  NodeBusyError when the node answers busy: the sync pass ends there and the next poll asks again. */
 export async function blockByHeight(h: number): Promise<RpcBlock | null> {
   try {
     const j = await getJson(`/block/height/${h}`);
@@ -271,6 +290,9 @@ export async function blockByHeight(h: number): Promise<RpcBlock | null> {
       if (app && typeof app.uri === "string") app.uri = storableText(app.uri);
     }
     return b as RpcBlock;
-  } catch { return null; }
+  } catch (e) {
+    if (e instanceof NodeBusyError) throw e;
+    return null;
+  }
 }
 

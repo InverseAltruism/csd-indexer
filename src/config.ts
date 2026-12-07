@@ -69,7 +69,9 @@ export const CFG = {
   // that answers /tip fast but then STALLS on /block would otherwise wedge the serial sync loop forever
   // (L9). Generous by default (>= a slow-but-honest block response) so it never fires on the healthy
   // path; it only unblocks a genuinely hung backend so the next poll can retry (and failover can move).
-  rpcTimeoutMs: num("CSD_RPC_TIMEOUT", 10_000),
+  // Above upstream's 20 s settle wait: such a node holds a state read (/block/height, /key) up to 20 s while it applies
+  // blocks, then answers or says busy, and a shorter timeout gave up before either.
+  rpcTimeoutMs: num("CSD_RPC_TIMEOUT", 25_000),
   // ROUTE-1 F6 plausibility gate (rpc.ts selectBackend). A backend claiming to out-work/out-height the
   // trust anchor must not only serve a self-referential PoW-valid tip header (ROUTE-1) but also be
   // PLAUSIBLE against the indexer's OWN stored headers, so a co-located backend presenting a

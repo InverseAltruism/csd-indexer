@@ -225,7 +225,7 @@ export function buildApp() {
   // ── address ──
   app.get("/address/:a", h(async (req, res) => {
     if (!ADDR.test(req.params.a!.toLowerCase())) return bad(res, "want /address/0x<40-hex>");
-    res.json({ address: req.params.a!.toLowerCase(), chain_stats: await q.addressStats(req.params.a!) });
+    res.json({ address: req.params.a!.toLowerCase(), chain_stats: await q.addressStats(req.params.a!, CFG.keyRules.pqHeight) });
   }));
   // Lifetime count and sum of the coinbase outputs paying the address on the indexed chain; a separate route so
   // /address/:a does not read coinbase_totals.
@@ -260,7 +260,9 @@ export function buildApp() {
       if (!m || !Number.isSafeInteger(height) || vout > PG_INTEGER_MAX) return bad(res, "want after=<height>:<txid>:<vout> of the previous page's last row");
       after = { height, txid: m[2]!.toLowerCase(), vout };
     }
-    res.json((await q.addressUtxos(req.params.a!, after)).map((o) => ({ txid: o.txid, vout: o.vout, value: o.value, status: { confirmed: true, block_height: o.height } })));
+    // `waiting` only with H named (CSD_PQ_HEIGHT): a reward the next block cannot spend. Unset, the rows are the Esplora shape.
+    res.json((await q.addressUtxos(req.params.a!, after, CFG.keyRules.pqHeight)).map((o) => ({ txid: o.txid, vout: o.vout, value: o.value,
+      status: { confirmed: true, block_height: o.height }, ...(o.waiting === undefined ? {} : { waiting: o.waiting }) })));
   }));
 
   // ── key records (src/keys.ts) ──

@@ -87,9 +87,11 @@ async function select(): Promise<{
 }
 
 /** Why the run compares nothing, or the comparison. Every node read is bounded by what is left of the budget, less a
- *  reserve for the last /tip read; the loop over addresses stops when the budget is spent. Every read goes to the
- *  backend that was active at the start, so a sync pass that switches backends meanwhile cannot mix two nodes in one
- *  run. Throws only on a failed store read. */
+ *  reserve for the last /tip read; the loop over addresses stops when the budget is spent or the node answers busy.
+ *  Every read goes to the backend that was active at the start, so a sync pass that switches backends meanwhile cannot
+ *  mix two nodes in one run. An answer that names its tip is compared at that tip, which must be the index's; one that
+ *  names none (a node release before upstream's settled reads) is compared only when the node's /tip before and after
+ *  the run is the index's and its record is not above that tip. Throws only on a failed store read. */
 async function compare(): Promise<string | KeyCompared> {
   const base = rpc.activeBackend();
   const deadline = Date.now() + CFG.keyCheckBudgetMs;
@@ -102,17 +104,18 @@ async function compare(): Promise<string | KeyCompared> {
   let before: { height: number; tip: string };
   const tBefore = left();
   try { before = await rpc.tip(bounded(tBefore), base); } catch (e) {
-    return budgetEnded(e, tBefore) ? "the budget was spent before the node's /tip answered" : `the node's /tip did not answer: ${(e as Error).message}`;
+    return budgetEnded(e, tBefore) ? "the budget was spent before the node's /tip answered" : unanswered("/tip", e);
   }
   const snap = await select();
   if (!snap) return "the index is empty";
   if (left() <= 0) return "the budget was spent before the node was asked about any address";
   const tip = snap.tip;
+  // Also against a node whose answers name their tip: an answer after this read names the node's tip, not the index's.
   if (before.height !== tip.height || before.tip !== tip.hash) return `the node's tip ${before.height} is not the index's ${tip.height}`;
   let rules: { status: number; body: unknown };
   const tRules = left();
   try { rules = await rpc.nodeRead("/rules", bounded(tRules), base); } catch (e) {
-    return budgetEnded(e, tRules) ? "the budget was spent before the node's /rules answered" : `the node's /rules did not answer: ${(e as Error).message}`;
+    return budgetEnded(e, tRules) ? "the budget was spent before the node's /rules answered" : unanswered("/rules", e);
   }
   const rb = rules.body as Record<string, unknown> | null;
   if (rules.status === 404 || (rules.status < 300 && (!rb || !Object.hasOwn(rb, "switch_on_height")))) {
@@ -124,13 +127,16 @@ async function compare(): Promise<string | KeyCompared> {
   }
   const disagreements: KeyDisagreement[] = [];
   let checked = 0, disagreementCount = 0, budgetSpent = false, lastSlice: string | null = null, newestAnswered = 0;
+  // `bracketed`: an answer that names no tip was compared, so the run stands only if the node's tip did not move.
+  let busy: string | null = null, moved = false, bracketed = false;
   for (const address of snap.order) {
     if (left() <= 0) { budgetSpent = true; break; }
     let answer: { status: number; body: unknown };
     const t = left();
     try { answer = await rpc.nodeRead(`/key/${address}`, bounded(t), base); } catch (e) {
+      if (e instanceof rpc.NodeBusyError) { busy = unanswered("/key", e); break; }
       if (budgetEnded(e, t)) { budgetSpent = true; break; }
-      return `the node's /key did not answer: ${(e as Error).message}`;
+      return unanswered("/key", e);
     }
     const body = answer.body as Record<string, unknown> | null;
     if (answer.status === 404 || (answer.status < 300 && (!body || !Object.hasOwn(body, "key_records_from")))) {
@@ -140,32 +146,50 @@ async function compare(): Promise<string | KeyCompared> {
     if (body.key_records_from !== CFG.keyRules.keyRecordsFrom) {
       return `the node counts key records from ${String(body.key_records_from)}, the index from ${String(CFG.keyRules.keyRecordsFrom)}`;
     }
-    if (body.tip !== undefined && (body.tip !== tip.hash || body.tip_height !== tip.height)) return "the node's tip moved during the check";
+    const named = Object.hasOwn(body, "tip");
+    // The node's tip moved off the index's: every later answer names the new one, so the run ends with what it compared.
+    if (named && (body.tip !== tip.hash || body.tip_height !== tip.height)) { moved = true; break; }
     const node = nodeBinding(body.key);
     if (node === undefined) return `the node's /key for ${address} names no binding it can read`;
     if (snap.slice.has(address)) lastSlice = address;
     if (snap.newest.has(address)) newestAnswered++;
-    // A record above the tip is in a block the node has not settled (it may yet refuse it): not compared.
-    if (node !== null && node.height > tip.height) continue;
+    if (!named) {
+      // Without a named tip the node may show a record of a block it has not settled (it may yet refuse it), one above
+      // the tip: not compared. An answer that names its tip comes from settled state, so such a record is compared.
+      if (node !== null && node.height > tip.height) continue;
+      bracketed = true;
+    }
     const index = snap.keys.get(address) ?? null;
     checked++;
     if (!same(index, node) && ++disagreementCount <= KEY_CHECK_LIST_MAX) disagreements.push({ address, index, node });
   }
-  let after: { height: number; tip: string };
-  const tAfter = deadline - Date.now();
-  try { after = await rpc.tip(bounded(tAfter), base); } catch (e) {
-    return budgetEnded(e, tAfter) ? "the budget was spent before the node's last /tip answered" : `the node's /tip did not answer: ${(e as Error).message}`;
+  if (bracketed) {
+    let after: { height: number; tip: string };
+    const tAfter = deadline - Date.now();
+    try { after = await rpc.tip(bounded(tAfter), base); } catch (e) {
+      return budgetEnded(e, tAfter) ? "the budget was spent before the node's last /tip answered" : unanswered("/tip", e);
+    }
+    if (after.height !== before.height || after.tip !== before.tip) return "the node's tip moved during the check";
   }
-  if (after.height !== before.height || after.tip !== before.tip) return "the node's tip moved during the check";
   if (lastSlice !== null) sliceAfter = lastSlice;
   newestShift += newestAnswered;
   // A run that compared nothing is no comparison: the last real one stays in /health.
-  if (checked === 0) return budgetSpent ? "the budget was spent before any address was compared" : "no address was compared";
+  if (checked === 0) {
+    if (busy) return busy;
+    if (moved) return "the node's tip moved during the check";
+    return budgetSpent ? "the budget was spent before any address was compared" : "no address was compared";
+  }
   return {
     at_height: tip.height, at_hash: tip.hash, checked, disagreement_count: disagreementCount, disagreements,
     ran_at: Math.floor(Date.now() / 1000), authors_total: snap.total, selected: snap.order.length, budget_spent: budgetSpent,
     records_unreadable: snap.unreadable,
   };
+}
+
+/** Why a node read gave no answer: busy (ask again at the next run), or no answer at all. Neither is a disagreement. */
+function unanswered(route: string, e: unknown): string {
+  if (e instanceof rpc.NodeBusyError) return `the node's ${route} answered busy (${e.reason}): asked again at the next run`;
+  return `the node's ${route} did not answer: ${(e as Error).message}`;
 }
 
 /** One run of the check; a failed read is its skip reason, not a throw. */

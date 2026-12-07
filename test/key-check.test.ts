@@ -1,8 +1,10 @@
 // The key map against the node's /key (src/keycheck.ts), with a mock node that answers /key in the shape of upstream's
 // node since 42fff31. An agreeing node at the index's tip compares every address with a key record and a sample of the
-// rest; a disagreement is served in /health and the index goes on; a record above the node's tip is not compared; a
-// node that is not a source (404, or no key_records_from), counts from another K, or sits at another tip, or moves
-// during the run, compares nothing; so does a node whose /rules names another switch-on height (H) or none. /health
+// rest; a disagreement is served in /health and the index goes on; an answer is compared at the tip it names, so a
+// record above that tip is a disagreement, while one above the tip in an answer that names none is not compared; a run
+// the node's tip leaves, or a busy answer ends, keeps what it compared; a node that is not a source (404, or no
+// key_records_from), counts from another K, sits at another tip, moves before the first answer or answers busy at
+// once compares nothing; so does a node whose /rules names another switch-on height (H) or none. /health
 // lists at most KEY_CHECK_LIST_MAX disagreements and counts all of them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -115,14 +117,53 @@ test("/health lists the first disagreements and counts every one", async () => {
   assert.ok(listed.indexOf(A) < listed.indexOf(B), "the newest record first");
 });
 
-test("a record above the node's tip is in a block it has not settled: not compared, no false alarm", async () => {
+test("an answer that names no tip: a record above the node's tip is in a block it has not settled, not compared", async () => {
   const tip = CHAIN[CHAIN.length - 1]!.height;
   NODE_KEYS = new Map([...BOUND, [B, { commitment: KB, txid: id("refused"), height: tip + 1 }]]);
+  KEY_ROUTE = (addr) => { const { tip: _t, tip_height: _h, ...rest } = nodeAnswer(addr); return { status: 200, body: rest }; };
   await checkKeysOnce();
+  KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr) });
   const kc = await keyCheck();
   assert.equal(kc.skipped, null);
   assert.deepEqual(kc.compared.disagreements, []);
   assert.equal(kc.compared.checked, 1 + KEY_CHECK_SAMPLE);
+});
+
+test("an answer that names its tip comes from settled state: a record above that tip is a disagreement", async () => {
+  const tip = CHAIN[CHAIN.length - 1]!.height;
+  const above = { commitment: KB, txid: id("refused"), height: tip + 1 };
+  NODE_KEYS = new Map([...BOUND, [B, above]]);
+  await checkKeysOnce();
+  NODE_KEYS = new Map(BOUND);
+  const kc = await keyCheck();
+  assert.equal(kc.skipped, null);
+  assert.deepEqual(kc.compared.disagreements, [{ address: B, index: null, node: above }]);
+  assert.equal(kc.compared.checked, 2 + KEY_CHECK_SAMPLE);
+});
+
+test("answers that name their tip are compared at it: a run the node's tip leaves, or a busy answer ends, keeps what it compared", async () => {
+  NODE_KEYS = new Map(BOUND);
+  const indexed = CHAIN;
+  const at = indexed[indexed.length - 1]!;
+  let n = 0;
+  // The node's tip moves after the third answer: the fourth names the new tip, and the /tip read after the run too.
+  ON_KEY = () => { if (++n === 4) CHAIN = [...indexed, block(at, "kc-left", [cb("left")])]; };
+  await checkKeysOnce();
+  ON_KEY = null;
+  CHAIN = indexed;
+  let kc = await keyCheck();
+  assert.equal(kc.skipped, null, String(kc.skipped));
+  assert.equal(kc.compared.checked, 3);
+  assert.equal(kc.compared.at_hash, at.hash);
+  // The node answers busy from the fourth read on.
+  n = 0;
+  KEY_ROUTE = (addr) => (++n >= 4 ? { status: 503, body: { ok: false, err: "busy: blocks are being applied, try again in a moment" } } : { status: 200, body: nodeAnswer(addr) });
+  await checkKeysOnce();
+  KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr) });
+  kc = await keyCheck();
+  assert.equal(kc.skipped, null, String(kc.skipped));
+  assert.equal(kc.compared.checked, 3);
+  assert.equal(kc.compared.disagreement_count, 0, "a busy answer is no disagreement");
 });
 
 test("a node that is not a source, counts from another K, sits at another tip or moves compares nothing; the last comparison stays", async () => {
@@ -142,7 +183,9 @@ test("a node that is not a source, counts from another K, sits at another tip or
     ["no H at the node", () => { RULES = () => ({ status: 200, body: { ok: true, switch_on_height: null, key_records_from: null } }); }, /switch-on height is null, the index's 50/],
     ["no key_records_from", () => { KEY_ROUTE = (a) => { const { key_records_from: _k, ...rest } = nodeAnswer(a); return { status: 200, body: rest }; }; }, /not a source/],
     ["another K", () => { KEY_ROUTE = (a) => ({ status: 200, body: nodeAnswer(a, { key_records_from: 7 }) }); }, /counts key records from 7, the index from 2/],
-    ["a busy node", () => { KEY_ROUTE = () => ({ status: 503, body: { ok: false, err: "busy" } }); }, /answered 503/],
+    ["a busy node", () => { KEY_ROUTE = () => ({ status: 503, body: { ok: false, err: "busy: blocks are being applied, try again in a moment" } }); },
+      /^the node's \/key answered busy \(busy: blocks are being applied, try again in a moment\): asked again at the next run$/],
+    ["a 503 that is no busy answer", () => { KEY_ROUTE = () => ({ status: 503, body: { ok: false, code: "SCAN_HORIZON" } }); }, /^the node's \/key answered 503$/],
     ["another tip in the answer", () => { KEY_ROUTE = (a) => ({ status: 200, body: nodeAnswer(a, { tip: id("elsewhere") }) }); }, /moved during the check/],
     ["the tip moves", () => { ON_KEY = grow; }, /moved during the check/],
     ["the tip moves under answers that name no tip", () => {

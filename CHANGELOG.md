@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.19
+
+Operator: nothing to migrate, no new table, index or column. `CSD_RPC_TIMEOUT` defaults to 25000 (it was 10000); a
+deployment that sets it keeps its value. With `CSD_PQ_HEIGHT` unset every answer and every stored row is as in 0.3.18.
+Rollback is a checkout of the release before; it reads nothing this version writes.
+
+- A node that answers a block read busy (a 503 with `ok: false` and the code `SCAN_BUSY` or `SCAN_TASK_FAILED`, or no
+  code, as upstream's node answers a state read after 20 s of blocks being applied) ends the sync pass at that read;
+  the pass reports what it wrote before and the next poll asks again, with one log line per stretch. Before, a busy
+  answer was a block the node does not hold, and the tip window's walk asked the busy node for each of its heights in
+  the same pass. Any other 503 is still a failed read.
+- The node read timeout defaults to 25 s, above upstream's 20 s settle wait, so the indexer gets a settling node's
+  answer, the block or busy, instead of giving up at 10 s.
+- The key check: a busy answer from the node is skipped with "answered busy ...: asked again at the next run", or,
+  after some addresses were compared, ends the run with what it compared; it is never a disagreement. An answer that
+  names its tip (`tip`, `tip_height`, upstream's node since its settled reads) is compared at that tip, which must be
+  the index's: when the node's tip moves on during the run, the run keeps what it compared instead of dropping it,
+  and no `/tip` read after the run is needed; a binding such an answer shows above its own tip is a disagreement.
+  An answer that names no tip is checked as before (the node's `/tip` before and after the run, no binding above it).
+- With `CSD_PQ_HEIGHT` set, `/address/:a/utxo` rows carry `waiting`, true for a block reward the next block cannot
+  spend (from H a reward is spendable 100 blocks after its block, judged by the next block's height, rewards mined
+  before H included), and `/address/:a` `chain_stats` carry `waiting`, the part of the balance in such rewards. No
+  field is removed or changed.
+
 ## 0.3.18
 
 Operator: the first start builds one index, `idx_prop_domain_proposer` on `proposals(domain, proposer, height)`, in the
