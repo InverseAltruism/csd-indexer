@@ -7,10 +7,11 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { tmpDb } from "./_tmpdb.js";
 
-let stallBlock = false;
+let stallBlock = false, stallTip = false;
 const realHeader = { version: 1, prev: "0x" + "0".repeat(64), merkle: "0x" + "0".repeat(64), time: 1700000000, bits: 0x1e00ffff, nonce: 0 };
 const srv: Server = createServer((req, res) => {
   res.setHeader("content-type", "application/json"); res.setHeader("connection", "close");
+  if (req.url === "/tip" && stallTip) return;               // never respond
   if (req.url === "/tip") return res.end(JSON.stringify({ ok: true, height: 5, chainwork: "5000", tip: "0x" + "ab".repeat(32) }));
   if (req.url?.startsWith("/block/height/")) {
     if (stallBlock) return;                                  // never respond -> the getJson AbortSignal must fire
@@ -46,3 +47,12 @@ test("a backend that STALLS /block aborts (returns null) instead of wedging the 
 });
 
 test.after(() => { srv.closeAllConnections?.(); srv.close(); });
+
+test("a /tip that hangs times out at CSD_RPC_TIMEOUT when that is under the probe's 5 s", async () => {
+  stallTip = true;
+  const started = Date.now();
+  try { await assert.rejects(rpc.tip()); } finally { stallTip = false; }
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 300 && elapsed < 3000, `aborted near the 400 ms setting, not at 5 s (elapsed ${elapsed} ms)`);
+  assert.equal((await rpc.tip()).height, 5, "HAPPY PATH: an answering /tip");
+});

@@ -5,7 +5,8 @@
 // the node's tip leaves, or a busy answer ends, keeps what it compared; a node that is not a source (404, or no
 // key_records_from), counts from another K, sits at another tip, moves before the first answer or answers busy at
 // once compares nothing; so does a node whose /rules names another switch-on height (H) or none. /health
-// lists at most KEY_CHECK_LIST_MAX disagreements and counts all of them. A /rules read waits 5 s, as a /tip read.
+// lists at most KEY_CHECK_LIST_MAX disagreements and counts all of them. A /rules or /tip read waits 5 s; a 503 whose
+// body is not JSON is a 503.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
@@ -17,7 +18,7 @@ type Binding = { commitment: string; txid: string; height: number };
 let CHAIN: Blk[] = [];
 // What the mock node answers for /key/<addr>: by default the binding NODE_KEYS holds, at the tip of CHAIN.
 let NODE_KEYS = new Map<string, Binding>();
-let KEY_ROUTE: (addr: string) => { status: number; body: unknown } = (addr) => ({ status: 200, body: nodeAnswer(addr) });
+let KEY_ROUTE: (addr: string) => { status: number; body: unknown; raw?: string } = (addr) => ({ status: 200, body: nodeAnswer(addr) });
 let ON_KEY: (() => void) | null = null;   // run at each /key request, before it is answered
 const keyPaths: string[] = [];
 function nodeAnswer(addr: string, over: Record<string, unknown> = {}) {
@@ -26,6 +27,8 @@ function nodeAnswer(addr: string, over: Record<string, unknown> = {}) {
 }
 // What the mock node answers for /rules: its H and K, as upstream's node gives them.
 let RULES: () => { status: number; body: unknown } | Promise<never> = () => ({ status: 200, body: { ok: true, switch_on_height: 50, key_records_from: 2 } });
+// The n-th /tip read since TIP_READS was last set to 0: "hang" never answers, null answers from CHAIN.
+let TIP_READS = 0, TIP_HANG: (n: number) => boolean = () => false;
 const node = await mockNode(() => CHAIN, (url) => {
   if (url === "/rules") return RULES();
   const m = /^\/key\/(0x[0-9a-f]{40})$/.exec(url);
@@ -33,7 +36,7 @@ const node = await mockNode(() => CHAIN, (url) => {
   keyPaths.push(m[1]!);
   ON_KEY?.();
   return KEY_ROUTE(m[1]!);
-});
+}, () => (TIP_HANG(++TIP_READS) ? new Promise<never>(() => { /* the node never answers /tip */ }) : undefined));
 process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("key-check");
 process.env.CSD_INDEX_PG_SCHEMA = "t_key_check";
@@ -45,6 +48,7 @@ const { syncOnce, indexedHeight } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");
 const { checkKeysOnce, KEY_CHECK_SAMPLE, KEY_CHECK_LIST_MAX } = await import("../src/keycheck.js");
 const { buildApp } = await import("../src/server.js");
+const { CFG } = await import("../src/config.js");
 await resetStoreForTests();
 
 const srv = await listenLocal(buildApp());
@@ -186,6 +190,8 @@ test("a node that is not a source, counts from another K, sits at another tip or
     ["a busy node", () => { KEY_ROUTE = () => ({ status: 503, body: { ok: false, err: "busy: blocks are being applied, try again in a moment" } }); },
       /^the node's \/key answered busy \(busy: blocks are being applied, try again in a moment\): asked again at the next run$/],
     ["a 503 that is no busy answer", () => { KEY_ROUTE = () => ({ status: 503, body: { ok: false, code: "SCAN_HORIZON" } }); }, /^the node's \/key answered 503$/],
+    ["a 503 whose body is not JSON", () => { KEY_ROUTE = () => ({ status: 503, body: null, raw: "<html><body>503 Service Unavailable</body></html>" }); },
+      /^the node's \/key answered 503$/],
     ["another tip in the answer", () => { KEY_ROUTE = (a) => ({ status: 200, body: nodeAnswer(a, { tip: id("elsewhere") }) }); }, /moved during the check/],
     ["the tip moves", () => { ON_KEY = grow; }, /moved during the check/],
     ["the tip moves under answers that name no tip", () => {
@@ -241,4 +247,34 @@ test("a /rules that hangs is given up on at 5 s, as a /tip read, not at the stat
   assert.ok(took >= 4_500 && took < 10_000, `the run ended after ${took} ms`);
   await checkKeysOnce();
   assert.equal((await keyCheck()).skipped, null, "HAPPY PATH: a /rules that answers, the run compares");
+});
+
+test("with a budget under the state reads' timeout, a /rules that hangs is its 5 s timeout, not the budget's end", async () => {
+  // 12 s of budget: /rules is given 10 s of it, capped at 5 s, so its timeout is the read's own.
+  const rules = RULES, budget = CFG.keyCheckBudgetMs;
+  RULES = () => new Promise<never>(() => { /* the node never answers /rules */ });
+  CFG.keyCheckBudgetMs = 12_000;
+  const t0 = Date.now();
+  try { await checkKeysOnce(); } finally { RULES = rules; CFG.keyCheckBudgetMs = budget; }
+  const took = Date.now() - t0;
+  assert.match(String((await keyCheck()).skipped), /the node's \/rules did not answer/);
+  assert.ok(took >= 4_500 && took < 9_000, `the run ended after ${took} ms`);
+});
+
+test("a /tip that hangs in the key check, before or after the run, is given up on at 5 s", async () => {
+  // Answers that name no tip, so the run reads /tip after it too.
+  KEY_ROUTE = (a) => { const { tip: _t, tip_height: _h, ...rest } = nodeAnswer(a); return { status: 200, body: rest }; };
+  try {
+    for (const n of [1, 2]) {        // the /tip before the run, then the one after it
+      TIP_READS = 0;
+      TIP_HANG = (k) => k === n;
+      const t0 = Date.now();
+      try { await checkKeysOnce(); } finally { TIP_HANG = () => false; }
+      const took = Date.now() - t0;
+      assert.match(String((await keyCheck()).skipped), /the node's \/tip did not answer/, `/tip read ${n}`);
+      assert.ok(took >= 4_500 && took < 9_000, `/tip read ${n}: the run ended after ${took} ms`);
+    }
+    await checkKeysOnce();
+    assert.equal((await keyCheck()).skipped, null, "HAPPY PATH: a /tip that answers, the run compares");
+  } finally { KEY_ROUTE = (addr) => ({ status: 200, body: nodeAnswer(addr) }); }
 });
