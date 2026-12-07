@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("jsonsafe");
 process.env.CSD_INDEX_DB = DB;
@@ -36,8 +37,7 @@ await store().tx(async (d) => {
 });
 await closeDb();   // rows written by hand: the next boot rebuilds address_totals from them (src/db.ts)
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 const get = async (path: string) => { const r = await fetch(base + path); return { status: r.status, body: await r.json() as any }; };
 

@@ -373,6 +373,9 @@ COMMIT by hand.
   bad codec bump fails loudly here), analytics-memo, author-hold, decode, health, key-map, key-map-vectors,
   key-check, miner-column, pagination, reorg-e2e and stream. The random walks of `test/address-totals.test.ts` and `test/coinbase-totals.test.ts` write hostile
   shapes; `test/_held.ts` drops a transaction `writeBlock` holds and checks that the refused write changed no row.
+  A test opens the API and `mockNode` through `test/_server.ts` `listenLocal` (127.0.0.1, a free port,
+  `keepAliveTimeout` 0): after a long synchronous stretch on a loaded host a client otherwise reuses a kept socket the
+  server is closing and fails with ECONNRESET.
 - `test/explorer-browser.test.ts` runs the explorer in Chromium as the front door serves it (nonce CSP, every read
   stubbed, `/api/market` fresh, stale and 503). playwright-core is an exact-pinned devDependency; CI's sqlite job
   installs the headless shell it names (`npx playwright-core install --with-deps chromium-headless-shell`) and sets

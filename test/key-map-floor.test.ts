@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
+import { listenLocal } from "./_server.js";
 
 const X = "0x" + "d4".repeat(20), Y = "0x" + "e6".repeat(20);
 const rec = (tag: string, prev: string, commitment: string): Tx => ({
@@ -32,8 +33,7 @@ const { syncOnce } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const get = async (path: string) => {
   const r = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}${path}`);
   return { status: r.status, body: await r.json() as Record<string, any> };

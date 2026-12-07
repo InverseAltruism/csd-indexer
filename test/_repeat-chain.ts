@@ -2,10 +2,10 @@
 // roots and cumulative chainwork, a chain on which a coinbase, a Propose and an Attest are each held by two
 // blocks, a mock node that serves a chain, and a dump of every table.
 import { createHash } from "node:crypto";
-import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { merkleRoot } from "@inversealtruism/csd-codec";
 import type { Store } from "../src/db.js";
+import { listenLocal } from "./_server.js";
 
 export const id = (tag: string): string => "0x" + createHash("sha256").update(tag).digest("hex");
 export const MINER = "0x" + "a1".repeat(20);
@@ -59,12 +59,9 @@ export function repeatChain() {
 /** A mock node answering /tip and /block/height/:h from the chain `chain()` returns at request time; `other` answers
  *  any other path it knows (a status and a JSON body), else the path is a 404. */
 export async function mockNode(chain: () => Blk[], other?: (url: string) => { status: number; body: unknown } | undefined): Promise<{ url: string; close: () => void }> {
-  const server = createServer((req, res) => {
+  const server = await listenLocal((req, res) => {
     const blocks = chain();
     res.setHeader("content-type", "application/json");
-    // No kept connection: a test process stalled past the server's 5 s keep-alive would reuse a socket the server is
-    // closing, and the read would fail with ECONNRESET.
-    res.setHeader("connection", "close");
     const o = req.url === "/tip" || req.url?.startsWith("/block/") ? undefined : other?.(req.url ?? "");
     if (o) { res.statusCode = o.status; return res.end(JSON.stringify(o.body)); }
     if (req.url === "/tip") {
@@ -76,7 +73,6 @@ export async function mockNode(chain: () => Blk[], other?: (url: string) => { st
     if (!b) { res.statusCode = 404; return res.end("{}"); }
     res.end(JSON.stringify({ ok: true, ...b }));
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 

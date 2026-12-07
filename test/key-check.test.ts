@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
+import { listenLocal } from "./_server.js";
 
 type Binding = { commitment: string; txid: string; height: number };
 let CHAIN: Blk[] = [];
@@ -44,8 +45,7 @@ const { checkKeysOnce, KEY_CHECK_SAMPLE, KEY_CHECK_LIST_MAX } = await import("..
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const keyCheck = async () =>
   ((await (await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/health`)).json()) as { keyCheck: any }).keyCheck;
 test.after(async () => { srv.close(); node.close(); await closeDb(); });

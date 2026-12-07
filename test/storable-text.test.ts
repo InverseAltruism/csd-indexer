@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("storable");
 const NUL = "\u0000", SOH = "\u0001";
@@ -71,8 +72,7 @@ const { bus } = await import("../src/events.js");
 const { buildApp } = await import("../src/server.js");
 const { storableText } = await import("../src/decode.js");
 
-const api = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => api.once("listening", r));
+const api = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
 const get = async (path: string) => { const r = await fetch(base + path); return { status: r.status, body: await r.json() as any }; };
 const byTxid = <T extends { txid: string }>(xs: T[]) => [...xs].sort((a, b) => (a.txid < b.txid ? -1 : 1));

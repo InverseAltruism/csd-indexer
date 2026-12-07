@@ -9,6 +9,7 @@ import { txid as txidOf, type Tx as CodecTx } from "@inversealtruism/csd-codec";
 import { KEY_RECORD_BINDING_TX, KEY_RECORD_KEY_A, KEY_RECORD_KEY_B } from "@inversealtruism/csd-vectors";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
+import { listenLocal } from "./_server.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -24,8 +25,7 @@ const { resetStoreForTests, closeDb } = await import("../src/db.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const get = async (path: string) => {
   const r = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}${path}`);
   return { status: r.status, body: await r.json() as Record<string, any> };

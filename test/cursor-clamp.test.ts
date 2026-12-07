@@ -17,6 +17,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("cursor");
 process.env.CSD_INDEX_DB = DB;
@@ -38,8 +39,7 @@ for (let h = 0; h < 5; h++) {
 }
 
 const app = buildApp();
-const srv = app.listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(app);
 const P = (srv.address() as { port: number }).port;
 const get = async (path: string): Promise<{ status: number; body: any[] }> => {
   const r = await fetch(`http://127.0.0.1:${P}${path}`);

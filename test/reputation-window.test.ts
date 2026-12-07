@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("reputation");
 process.env.CSD_INDEX_DB = DB;
@@ -28,8 +29,7 @@ await store().tx(async (d) => {
   await put(BIG_FEES, 2000, 5, 50, BigInt(Number.MAX_SAFE_INTEGER)); await put(BIG_FEES, 2001, 6, 50, 2);
 });
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 const rep = async (a: string) => { const r = await fetch(`${base}/address/${a}/reputation`); assert.equal(r.status, 200); return r.json() as Promise<any>; };
 

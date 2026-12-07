@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("feeds");
 process.env.CSD_INDEX_DB = DB;
@@ -18,8 +19,7 @@ const { writeBlock, unwindAbove } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");
 const { buildApp } = await import("../src/server.js");
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
 test.after(async () => { srv.close(); await closeDb(); });
 

@@ -12,6 +12,7 @@ import { tmpDb } from "./_tmpdb.js";
 import { spyStore } from "./_store-spy.js";
 import { type Blk, type Tx, DOMAIN, MINER, PAYEE, attest, block, coinbase, dump, mockNode, propose, repeatChain, spend } from "./_repeat-chain.js";
 import type { IndexEvent } from "../src/events.js";
+import { listenLocal } from "./_server.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -27,8 +28,7 @@ const { bus } = await import("../src/events.js");
 const q = await import("../src/queries.js");
 const { buildApp } = await import("../src/server.js");
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 const get = async (path: string) => { const r = await fetch(base + path); return { status: r.status, body: await r.json() as any }; };
 test.after(async () => { srv.close(); node.close(); await closeDb(); });

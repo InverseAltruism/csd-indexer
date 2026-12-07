@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, type Socket, type AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("sse-overflow");
 process.env.CSD_INDEX_DB = DB;
@@ -18,8 +19,7 @@ const { buildApp } = await import("../src/server.js");
 const { bus } = await import("../src/events.js");
 const { closeDb } = await import("../src/db.js");
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const port = (srv.address() as AddressInfo).port;
 const BASE_LISTENERS = bus.listenerCount("ev");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
