@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("utxo");
 process.env.CSD_INDEX_DB = DB;
@@ -38,8 +39,7 @@ await closeDb();   // rows written by hand: the next boot rebuilds address_total
 const spentCount = Number((await store().get<{ n: number }>("SELECT COUNT(*) n FROM outputs WHERE addr=? AND spent_txid IS NOT NULL", HEAVY))!.n);
 const UNSPENT = N + SPENT - spentCount;
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 const get = async (path: string) => { const r = await fetch(base + path); return { status: r.status, body: await r.json() as any }; };
 test.after(async () => { srv.close(); await closeDb(); });

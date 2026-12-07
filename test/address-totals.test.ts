@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, block, coinbase, id, mockNode, repeatChain, spend } from "./_repeat-chain.js";
 import { writeDropping } from "./_held.js";
+import { listenLocal } from "./_server.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -22,8 +23,7 @@ const { amt } = await import("../src/queries.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 test.after(async () => { srv.close(); node.close(); await closeDb(); });
 

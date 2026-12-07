@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import type { IndexEvent } from "../src/events.js";
+import { listenLocal } from "./_server.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -22,8 +23,7 @@ const { bus } = await import("../src/events.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const health = async () => (await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/health`)).json() as Promise<Record<string, unknown>>;
 test.after(async () => { srv.close(); node.close(); await closeDb(); });
 

@@ -7,14 +7,14 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 process.env.CSD_INDEX_DB = tmpDb("error-body");
 process.env.CSD_INDEX_PG_SCHEMA = "t_error_body";
 
 const { buildApp, finalErrorHandler } = await import("../src/server.js");
 const { closeDb } = await import("../src/db.js");
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 test.after(async () => { srv.close(); await closeDb(); });
 
@@ -78,8 +78,7 @@ test("the final handler answers a 5xx status as fail() does and logs it, a 4xx w
   // as the supply routes do: a type is set, then the handler fails
   app.get("/typed", (_q: Request, r: Response, next: NextFunction) => { r.type("text/plain"); next(new Error("after the type")); });
   app.use(finalErrorHandler);
-  const s = app.listen(0, "127.0.0.1");
-  await new Promise((r) => s.once("listening", r));
+  const s = await listenLocal(app);
   const at = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
   const logged: unknown[][] = [];
   const realError = console.error;
@@ -107,8 +106,7 @@ test("an error after the head was sent ends that response; no second head is wri
   const app = express();
   app.get("/late", (_q: Request, r: Response, next: NextFunction) => { r.status(200).write("partial"); next(new Error("after the head")); });
   app.use(finalErrorHandler);
-  const s = app.listen(0, "127.0.0.1");
-  await new Promise((r) => s.once("listening", r));
+  const s = await listenLocal(app);
   const at = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
   try {
     const r = await fetch(at + "/late");

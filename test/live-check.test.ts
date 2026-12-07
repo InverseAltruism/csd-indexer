@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { merkleRoot } from "@inversealtruism/csd-codec";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, block, coinbase, id, mockNode, repeatChain, spend } from "./_repeat-chain.js";
+import { listenLocal } from "./_server.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -22,8 +23,7 @@ delete process.env.CSD_INDEX_FROM;
 const { syncOnce } = await import("../src/indexer.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
 const { buildApp } = await import("../src/server.js");
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const api = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 test.after(async () => { srv.close(); node.close(); await closeDb(); });
 

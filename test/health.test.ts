@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("health");
 process.env.CSD_INDEX_DB = DB;
@@ -37,8 +38,7 @@ await addBlock(0);
 await addBlock(1);
 
 const app = buildApp();
-const srv = app.listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(app);
 const port = (srv.address() as { port: number }).port;
 const health = async () => (await fetch(`http://127.0.0.1:${port}/health`)).json() as Promise<Record<string, unknown>>;
 

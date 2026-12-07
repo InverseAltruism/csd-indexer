@@ -15,6 +15,8 @@ import * as analytics from "./analytics.js";
 import { merkleProof } from "./merkle.js";
 import { indexedHeight, lastNodeTipHeight, currentAuthorHold } from "./indexer.js";
 import { sseHandler, attachWs } from "./stream.js";
+import { addressKeys, exposure } from "./keys.js";
+import { currentKeyCheck } from "./keycheck.js";
 
 const TXID = /^0x[0-9a-f]{64}$/;
 const ADDR = /^0x[0-9a-f]{40}$/;
@@ -143,6 +145,9 @@ export function buildApp() {
       tip_height: tipH,
       node_tip_height: lastNodeTipHeight(),        // the node's tip at this process's last sync pass; null without one
       authorHold: currentAuthorHold(),             // { height, txid, reason } of a block not written; null otherwise
+      key_records_from: CFG.keyRules.keyRecordsFrom, // K of the key map, null while unset
+      pq_height: CFG.keyRules.pqHeight,            // H of the key map, null while unset
+      keyCheck: currentKeyCheck(),                 // the last comparison with the node's /key (src/keycheck.ts); null before one
       tip_hash: tip?.hash ?? null,
       chainwork: tip?.chainwork ?? null,           // decimal string; compare with BigInt across hosts
       seconds_since_tip,                            // wall-clock age of the tip block
@@ -256,6 +261,26 @@ export function buildApp() {
       after = { height, txid: m[2]!.toLowerCase(), vout };
     }
     res.json((await q.addressUtxos(req.params.a!, after)).map((o) => ({ txid: o.txid, vout: o.vout, value: o.value, status: { confirmed: true, block_height: o.height } })));
+  }));
+
+  // ── key records (src/keys.ts) ──
+  // The node's /key shape for one address, from the index at its tip, with every key record of the address. No
+  // `pending`: the index sees no pool.
+  app.get("/key/:a", h(async (req, res) => {
+    const a = req.params.a!.toLowerCase();
+    if (!ADDR.test(a)) return bad(res, "want /key/0x<40-hex>");
+    const r = await addressKeys(a, CFG.keyRules);
+    if (!r) return res.status(503).json({ error: "index not ready" });
+    res.json({
+      ok: true, address: a, tip: r.tip.hash, tip_height: r.tip.height,
+      key_records_from: CFG.keyRules.keyRecordsFrom, pq_height: CFG.keyRules.pqHeight,
+      key: r.keys.key, records: r.keys.records,
+    });
+  }));
+  const exposureByTip = analytics.memoByTip(() => exposure(CFG.keyRules));
+  app.get("/exposure", h(async (_req, res) => {
+    const e = await exposureByTip();
+    return e ? res.json(e) : res.status(503).json({ error: "index not ready" });
   }));
 
   // ── CSD extras ──

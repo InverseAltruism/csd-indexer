@@ -13,13 +13,13 @@ process.env.CSD_INDEX_DB = DB;
 process.env.CSD_INDEX_PG_SCHEMA = "t_series";
 
 import type { Store } from "../src/db.js";
+import { listenLocal } from "./_server.js";
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
 const { series } = await import("../src/analytics.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const port = (srv.address() as { port: number }).port;
 const get = async (qs: string) => {
   const res = await fetch(`http://127.0.0.1:${port}/analytics/series${qs}`);

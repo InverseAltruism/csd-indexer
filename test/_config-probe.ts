@@ -17,4 +17,5 @@ process.stdout.write(JSON.stringify({
   maxWs: CFG.maxWs,
   maxSubKeys: CFG.maxSubKeys,
   maxStreamBuffer: CFG.maxStreamBuffer,
+  keyRules: CFG.keyRules,
 }));

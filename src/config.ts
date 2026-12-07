@@ -2,6 +2,7 @@
 // so a third party can point it at their own node + paths and run an identical
 // indexer (determinism is the audit; see the roadmap's honest limits).
 import { readFileSync } from "node:fs";
+import { applyKeyRecords, emptyKeyRecordState, type KeyRecordRules } from "@inversealtruism/csd-light";
 
 // The unwind floor when neither CSD_INDEX_CHECKPOINT_FLOOR nor CSD_INDEX_CHECKPOINT_FILE gives one. Declared before
 // CFG, which reads it while this module initializes.
@@ -104,6 +105,12 @@ export const CFG = {
   maxWs: num("CSD_INDEX_MAX_WS", 500),
   maxSubKeys: num("CSD_INDEX_MAX_SUB", 1000),
   maxStreamBuffer: num("CSD_INDEX_MAX_SSE_BUFFER", 4 * 1024 * 1024),
+  // K and H of the key map (src/keys.ts): CSD_KEY_RECORDS_FROM, the height key records count from, and CSD_PQ_HEIGHT,
+  // the fork height, each null while unset or empty; with K null no record counts. Unlike the knobs above, a value that
+  // is not a height, or a pair no node build can have, stops the start: a typo read as "unset" would bind nobody.
+  keyRules: keyRules(),
+  // Seconds between two runs of the comparison with the node's /key (src/keycheck.ts), in the `run` loop.
+  keyCheckSecs: num("CSD_KEY_CHECK_SECS", 600),
 };
 
 export function host(): string { return CFG.listen.split(":")[0] || "127.0.0.1"; }
@@ -121,6 +128,22 @@ function checkpointFileUnusable(file: string, why: string): void {
   console.warn(`[config] CSD_INDEX_CHECKPOINT_FILE ${file}: ${why}; checkpoint floor is the built-in ${CHECKPOINT_FLOOR_DEFAULT}`);
 }
 function env(k: string, d: string): string { return process.env[k] ?? d; }
+/** A height setting: null when unset or empty, else its decimal digits as a safe integer; anything else throws. */
+function heightOrNull(k: string): number | null {
+  const raw = (process.env[k] ?? "").trim();
+  if (raw === "") return null;
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new Error(`[config] ${k}=${JSON.stringify(raw)} is not a block height`);
+  return n;
+}
+/** K and H, checked as csd-light's fold checks them (a named K above 0, H only with K, K at most H). */
+function keyRules(): KeyRecordRules {
+  const rules = { keyRecordsFrom: heightOrNull("CSD_KEY_RECORDS_FROM"), pqHeight: heightOrNull("CSD_PQ_HEIGHT") };
+  try { applyKeyRecords(emptyKeyRecordState(), [], rules); } catch (e) {
+    throw new Error(`[config] CSD_KEY_RECORDS_FROM=${rules.keyRecordsFrom ?? ""} CSD_PQ_HEIGHT=${rules.pqHeight ?? ""}: ${(e as Error).message}`);
+  }
+  return rules;
+}
 // Only a POSITIVE finite number is a usable knob value: anything else means "unset" and takes the default, so a
 // typo cannot turn a guard off quietly (CSD_INDEX_CHECKPOINT_FLOOR=-1 would disable the unwind floor, as
 // `converged < -1` never fires). test/config-knob-positive.test.ts.

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, block, coinbase, spend } from "./_repeat-chain.js";
+import { listenLocal } from "./_server.js";
 
 process.env.CSD_INDEX_DB = tmpDb("pgrace");
 process.env.CSD_INDEX_PG_SCHEMA = "t_pgrace";
@@ -26,8 +27,7 @@ test("Postgres: block and tx reads across 150 reorg swaps answer the asked block
     const pay = spend("race-pay", chain[1]!.txs[0]!, 40);
     const A = block(parent, "race-A", [coinbase("race-A"), pay]), B = block(parent, "race-B", [coinbase("race-B")]);
     await writeBlock(A as never, true);
-    const srv = buildApp().listen(0, "127.0.0.1");
-    await new Promise((r) => srv.once("listening", r));
+    const srv = await listenLocal(buildApp());
     const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
     const wantIds = A.txs.map((t) => t.txid);
     const tally = { answers: 0, notFound: 0, torn: [] as string[] };

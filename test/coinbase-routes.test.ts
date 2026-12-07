@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
+import { listenLocal } from "./_server.js";
 
 type B = { hash: string; height: number; chainwork: string; header: Record<string, unknown>; txs: unknown[] };
 let CHAIN: B[] = [];
@@ -55,8 +56,7 @@ const { buildApp } = await import("../src/server.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
 await resetStoreForTests();
 
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 const get = async (path: string) => { const r = await fetch(base + path); return { status: r.status, body: await r.json() as any }; };
 test.after(async () => { srv.close(); node.close(); await closeDb(); });

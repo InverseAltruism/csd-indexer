@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.17
+
+Operator: nothing to migrate; the key map is folded from the stored proposals, so a start adds no table and no
+index. With `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT` unset (the default, and the setting until the node release
+that names the fork height gives K) every key record is listed and none binds. A value of either that is not a
+height, or a pair no node release can have (K at 0, H without K, K above H), stops the start with a message naming
+both. `npm run run-all` reads the node's `/rules` and asks its `/key` for every address with a key record and 16
+others every `CSD_KEY_CHECK_SECS` (600); a node release without key state answers 404 to both, which `/health`
+`keyCheck.skipped` names and the log says once. Rollback is a checkout of the release before; it reads nothing this version writes.
+
+- `GET /key/:a`: the address's binding in the node's `/key` shape (`key: { commitment, txid, height }` or null, with
+  `tip`, `tip_height` and `key_records_from`), `pq_height`, and every key record the address authored with `binds`.
+  The rule is csd-light 0.1.29's `applyKeyRecords`: from K the first record binds, a later one before H changes
+  nothing, from H each record replaces the binding; a record below K, or any while K is unset, binds nothing. The
+  author is the record's `proposer`; a record with no author (a coin below a nonzero `CSD_INDEX_FROM`) binds nobody.
+  A record that blocks hold twice (it spent a coinbase output a repeated coinbase made again; its later place is in
+  `tx_repeats`) is listed and counted at each place, as the node applies each occurrence.
+- `GET /exposure`: coins and address counts at addresses that have spent (`key_shown`), that hold coins and never
+  spent (`key_not_shown`), and at bound addresses (`bound`), memoized per tip.
+- `/health`: `key_records_from`, `pq_height` and `keyCheck`, the comparison of the key map with the node's `/key` at
+  one tip: `skipped` names why the last run compared nothing; `compared.disagreement_count` counts the addresses
+  where the last comparison found the two apart and `compared.disagreements` lists the first 10 as `{ address,
+  index, node }`. A disagreement is logged (the first 10, then a count) and never stops the indexer. A node whose
+  `/rules` names another `switch_on_height` than `CSD_PQ_HEIGHT`, or none, is not a source.
+- Dependencies: csd-codec 0.1.20, csd-crypto 0.1.23, csd-light 0.1.29; csd-vectors 0.1.18 for the tests.
+
 ## 0.3.16
 
 Operator: the first start of this version adds the column `txs.miner` and fills it for every stored coinbase row, in

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { spyStore } from "./_store-spy.js";
+import { listenLocal } from "./_server.js";
 
 const DB = tmpDb("analytics");
 process.env.CSD_INDEX_DB = DB;
@@ -18,8 +19,7 @@ const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
 const { miners, richlist, supply, blockReward, maxSupply, csdDecimal } = await import("../src/analytics.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
-const srv = buildApp().listen(0, "127.0.0.1");
-await new Promise((r) => srv.once("listening", r));
+const srv = await listenLocal(buildApp());
 const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 const getText = async (path: string) => {
   const r = await fetch(base + path);

@@ -232,6 +232,13 @@ export async function tip(): Promise<{ height: number; tip: string; chainwork: s
   return { height, tip: String(j.tip ?? ""), chainwork: String(j.chainwork ?? "0") };
 }
 
+/** The active backend's answer to GET `path` (the key check's /rules and /key/<addr>): its status, and its body when
+ *  the status is 2xx. */
+export async function nodeRead(path: string): Promise<{ status: number; body: unknown }> {
+  const res = await fetch(ACTIVE + path, { signal: AbortSignal.timeout(CFG.rpcTimeoutMs) });
+  return { status: res.status, body: res.ok ? await res.json() : null };
+}
+
 export async function reachable(): Promise<boolean> {
   try { await getJson("/tip"); return true; } catch { return false; }
 }
