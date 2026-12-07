@@ -133,8 +133,8 @@ async function contenderEligible(base: string, claimedHeight: number, claimedTip
 // stalled body read, so getJson throws (caught by the callers: blockByHeight -> null, reachable -> false,
 // tip -> propagates to the poll loop's retry) instead of hanging. Generous by default (CFG.rpcTimeoutMs,
 // >= 10s) so it never fires on a slow-but-honest response = zero healthy-path regression.
-async function getJson(path: string, timeoutMs = CFG.rpcTimeoutMs): Promise<any> {
-  const res = await fetch(ACTIVE + path, { signal: AbortSignal.timeout(timeoutMs) });
+async function getJson(path: string, timeoutMs = CFG.rpcTimeoutMs, base = ACTIVE): Promise<any> {
+  const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`rpc ${path} -> ${res.status}`);
   return res.json();
 }
@@ -225,17 +225,18 @@ export async function selectBackend(): Promise<{ active: string; switched: boole
   return { active: chosen, switched: chosen !== prev, height: reachable.find((r) => r.b === chosen)!.t.height };
 }
 
-export async function tip(timeoutMs = CFG.rpcTimeoutMs): Promise<{ height: number; tip: string; chainwork: string }> {
-  const j = await getJson("/tip", timeoutMs);
+/** `base`'s /tip, the active backend's by default. */
+export async function tip(timeoutMs = CFG.rpcTimeoutMs, base = ACTIVE): Promise<{ height: number; tip: string; chainwork: string }> {
+  const j = await getJson("/tip", timeoutMs, base);
   const height = tipHeight(j);
   if (height == null) throw new Error(`rpc /tip -> height ${JSON.stringify(j?.height)} is not a non-negative integer`);
   return { height, tip: String(j.tip ?? ""), chainwork: String(j.chainwork ?? "0") };
 }
 
-/** The active backend's answer to GET `path` (the key check's /rules and /key/<addr>): its status, and its body when
- *  the status is 2xx. */
-export async function nodeRead(path: string, timeoutMs = CFG.rpcTimeoutMs): Promise<{ status: number; body: unknown }> {
-  const res = await fetch(ACTIVE + path, { signal: AbortSignal.timeout(timeoutMs) });
+/** `base`'s answer to GET `path` (the key check's /rules and /key/<addr>), the active backend's by default: its status,
+ *  and its body when the status is 2xx. */
+export async function nodeRead(path: string, timeoutMs = CFG.rpcTimeoutMs, base = ACTIVE): Promise<{ status: number; body: unknown }> {
+  const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) });
   return { status: res.status, body: res.ok ? await res.json() : null };
 }
 
@@ -257,13 +258,15 @@ export async function blockByHeight(h: number): Promise<RpcBlock | null> {
     // A Propose's domain and uri are author-written text: from here on writeBlock and the event bus see their stored
     // form. Another author-written field the indexer starts to read goes through storableText here too.
     for (const t of b.txs) {
-      // Ids as the node writes them, 0x and lowercase hex: the store looks them up and compares them as text.
+      // Ids (txids, an attestation's proposal_id) as the node writes them, 0x and lowercase hex: the store looks them up
+      // and compares them as text.
       if (typeof t?.txid === "string") t.txid = t.txid.toLowerCase();
       for (const i of Array.isArray(t?.inputs) ? t.inputs : []) {
         if (typeof i?.prev_txid === "string") i.prev_txid = i.prev_txid.toLowerCase();
         if (typeof i?.prevTxid === "string") i.prevTxid = i.prevTxid.toLowerCase();
       }
       const app = t?.app;
+      if (app && typeof app.proposal_id === "string") app.proposal_id = app.proposal_id.toLowerCase();
       if (app && typeof app.domain === "string") app.domain = storableText(app.domain);
       if (app && typeof app.uri === "string") app.uri = storableText(app.uri);
     }

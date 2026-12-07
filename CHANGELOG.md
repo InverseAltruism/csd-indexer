@@ -11,8 +11,9 @@ leaves the index in place and does not read it.
 - The key check (`npm run run-all`) is bounded per run and no longer holds the sync loop. It asks the node about at
   most `CSD_KEY_CHECK_MAX` addresses with a key record: half with the newest record, half the next ones in address
   order after where the previous run's answers stopped, from the start again at the end; a process starts that
-  cursor at a random address. It asks slice, newest and sample addresses in turn, so a run cut short still moves on,
-  and every address is reached in turn. It adds 16 addresses with no key record. Every node read has a timeout of
+  cursor at a random address. It asks slice, newest and sample addresses in turn, the list that leads moving on each
+  run, so a run cut short still moves on, and every address is reached in turn. A run reads only from the backend
+  that was active when it began. It adds 16 addresses with no key record. Every node read has a timeout of
   what is left of `CSD_KEY_CHECK_BUDGET_MS`, and the loop stops at it; a run that reaches the budget reports what it
   compared (`keyCheck.compared.budget_spent`), and one that compared nothing is reported as skipped and leaves the
   last comparison in `/health`. The sync loop starts a run when one is due and does not wait for it. It folds only
@@ -29,8 +30,9 @@ leaves the index in place and does not read it.
 - A key record row whose `payload_hash` is not 32 bytes is counted (`records_unreadable` on `/key/:a`, `/exposure` and
   the check) and left out. Before, one such row made `/key/:a` of its author and `/exposure` answer 500 and every
   check run fail. A node writes a `payload_hash` as 32 bytes; only a backend that writes otherwise can store one.
-- A txid the node writes in upper case, and an input's txid, are stored in lowercase, so one transaction is one row
-  and compares equal to the node's lowercase answer.
+- A txid the node writes in upper case, an input's txid and an attestation's `proposal_id` are stored in lowercase, so
+  one transaction is one row, an attestation is listed under its proposal, and both compare equal to the node's
+  lowercase answer.
 
 ## 0.3.17
 

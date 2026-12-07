@@ -76,7 +76,7 @@ setting with its default (2), the ingest and reorg flows (3) and the API's maint
 - Store: `src/db.ts`, one async `Store` interface over `SqliteStore` (node:sqlite, WAL) and `PgStore` (pg Pool),
   selected only by `CFG.pg`, and the schema: every row carries `height`, except in the two derived totals tables.
 - Key map: `src/keys.ts` (the fold of key records from `proposals` rows, `/key/:a`, `/exposure`), `src/keycheck.ts`
-  (the comparison with the node's `/key`, run between sync passes).
+  (the comparison with the node's `/key`, run beside the sync loop).
 - Read side: `src/queries.ts` (the SQL and the bigint-safe JSON), `src/merkle.ts` (proofs from csd-codec's
   `merkleBranch` with the PoW-committed header root, never a self-recomputed one), `src/analytics.ts` (memoized per
   tip), `src/server.ts` (the Express app and every route), `src/stream.ts` and `src/events.ts` (the event bus, SSE

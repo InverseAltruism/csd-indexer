@@ -35,6 +35,9 @@ export const keyCheckCursor = (): string => sliceAfter;
 // Where the newest authors' turn starts: it moves on by the newest the node answered, so a run cut short leaves none of
 // them out for good.
 let newestShift = 0;
+// Which of slice, newest and sample leads a run's order: it moves on each run, so a node that answers only one read per
+// budget still gets each list asked first in turn.
+let leadShift = 0;
 
 const HEX32 = /^0x[0-9a-f]{64}$/;
 /** The node's `key` as a binding, null for none; undefined when it is neither. */
@@ -48,8 +51,8 @@ function nodeBinding(v: unknown): KeyBinding | null | undefined {
 const same = (a: KeyBinding | null, b: KeyBinding | null): boolean =>
   a === b || (a !== null && b !== null && a.commitment === b.commitment && a.txid === b.txid && a.height === b.height);
 
-/** The selection at the index's tip, read in one snapshot: the addresses to ask about, in order (slice, newest and
- *  sample in turn, so a run cut short still moves the slice on), and the index's binding of each; null on an empty
+/** The selection at the index's tip, read in one snapshot: the addresses to ask about, in order (one each of slice,
+ *  newest and sample in turn, the lead moving on each run, so a run cut short still moves on), and the index's binding of each; null on an empty
  *  index. */
 async function select(): Promise<{
   tip: { height: number; hash: string }; order: string[]; slice: Set<string>; newest: Set<string>; total: number; unreadable: number;
@@ -70,9 +73,12 @@ async function select(): Promise<{
     for (const a of sample) keys.set(a, null);
     const k = authors.newest.length === 0 ? 0 : newestShift % authors.newest.length;
     const newest = [...authors.newest.slice(k), ...authors.newest.slice(0, k)];
+    const lists = [authors.slice, newest, sample];
+    const lead = leadShift++ % lists.length;
+    const turn = [...lists.slice(lead), ...lists.slice(0, lead)];
     const order: string[] = [];
     for (let i = 0; i < Math.max(authors.slice.length, newest.length, sample.length); i++) {
-      for (const list of [authors.slice, newest, sample]) if (i < list.length) order.push(list[i]!);
+      for (const list of turn) if (i < list.length) order.push(list[i]!);
     }
     let unreadable = 0;
     for (const k of folded.values()) unreadable += k.unreadable;
@@ -81,22 +87,24 @@ async function select(): Promise<{
 }
 
 /** Why the run compares nothing, or the comparison. Every node read is bounded by what is left of the budget, less a
- *  reserve for the last /tip read; the loop over addresses stops when the budget is spent. Throws only on a failed
- *  store read. */
+ *  reserve for the last /tip read; the loop over addresses stops when the budget is spent. Every read goes to the
+ *  backend that was active at the start, so a sync pass that switches backends meanwhile cannot mix two nodes in one
+ *  run. Throws only on a failed store read. */
 async function compare(): Promise<string | KeyCompared> {
+  const base = rpc.activeBackend();
   const deadline = Date.now() + CFG.keyCheckBudgetMs;
   const reserve = Math.min(2000, CFG.keyCheckBudgetMs / 4);
   const left = () => deadline - reserve - Date.now();
   const bounded = (ms: number) => Math.max(1, Math.min(CFG.rpcTimeoutMs, ms));
   let before: { height: number; tip: string };
-  try { before = await rpc.tip(bounded(left())); } catch (e) { return `the node's /tip did not answer: ${(e as Error).message}`; }
+  try { before = await rpc.tip(bounded(left()), base); } catch (e) { return `the node's /tip did not answer: ${(e as Error).message}`; }
   const snap = await select();
   if (!snap) return "the index is empty";
   if (left() <= 0) return "the budget was spent before the node was asked about any address";
   const tip = snap.tip;
   if (before.height !== tip.height || before.tip !== tip.hash) return `the node's tip ${before.height} is not the index's ${tip.height}`;
   let rules: { status: number; body: unknown };
-  try { rules = await rpc.nodeRead("/rules", bounded(left())); } catch (e) { return `the node's /rules did not answer: ${(e as Error).message}`; }
+  try { rules = await rpc.nodeRead("/rules", bounded(left()), base); } catch (e) { return `the node's /rules did not answer: ${(e as Error).message}`; }
   const rb = rules.body as Record<string, unknown> | null;
   if (rules.status === 404 || (rules.status < 300 && (!rb || !Object.hasOwn(rb, "switch_on_height")))) {
     return "the node's /rules names no switch_on_height: its release is not a source";
@@ -112,7 +120,7 @@ async function compare(): Promise<string | KeyCompared> {
     let answer: { status: number; body: unknown };
     // The read's timeout is what is left of the budget, so a read that fails once it is spent is the end of the
     // budget, not a node that does not answer.
-    try { answer = await rpc.nodeRead(`/key/${address}`, bounded(left())); } catch (e) {
+    try { answer = await rpc.nodeRead(`/key/${address}`, bounded(left()), base); } catch (e) {
       if (left() <= 0) { budgetSpent = true; break; }
       return `the node's /key did not answer: ${(e as Error).message}`;
     }
@@ -136,7 +144,7 @@ async function compare(): Promise<string | KeyCompared> {
     if (!same(index, node) && ++disagreementCount <= KEY_CHECK_LIST_MAX) disagreements.push({ address, index, node });
   }
   let after: { height: number; tip: string };
-  try { after = await rpc.tip(bounded(deadline - Date.now())); } catch (e) { return `the node's /tip did not answer: ${(e as Error).message}`; }
+  try { after = await rpc.tip(bounded(deadline - Date.now()), base); } catch (e) { return `the node's /tip did not answer: ${(e as Error).message}`; }
   if (after.height !== before.height || after.tip !== before.tip) return "the node's tip moved during the check";
   if (lastSlice !== null) sliceAfter = lastSlice;
   newestShift += newestAnswered;

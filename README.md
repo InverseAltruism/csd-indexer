@@ -285,5 +285,5 @@ answers name, equal the index's tip, and only against a node whose `/rules` name
 `CSD_PQ_HEIGHT` and whose `/key` names `key_records_from` equal to `CSD_KEY_RECORDS_FROM` (a node release without key
 state answers 404 and is not a source). A record the node shows
 above that tip is not compared. A difference is logged and listed in `/health`; the indexer goes on. The node keeps
-no list of earlier commitments, so `records` is compared with nothing. A txid the node writes in upper case is stored
-and served in lowercase. MIT licensed.
+no list of earlier commitments, so `records` is compared with nothing. A txid or an attestation's `proposal_id` the node writes in
+upper case is stored and served in lowercase. MIT licensed.

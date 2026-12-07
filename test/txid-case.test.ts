@@ -1,6 +1,7 @@
 // Our node writes ids as 0x and lowercase hex. A backend that writes a txid in upper case gets it stored in lowercase
 // where src/rpc.ts blockByHeight reads the block: the same transaction is one row whatever case each block names it
-// in, a coin an input names in upper case is the coin the index holds, and /key and the key check see one txid.
+// in, a coin an input names in upper case is the coin the index holds, an attestation that names its proposal in
+// upper case is listed under it, and /key and the key check see one txid.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
@@ -37,9 +38,14 @@ test("a txid in upper case is stored, spent, repeated and answered in lowercase"
   const b1 = block(b0, "tc1", [{ ...C, txid: upper(C.txid) }]);
   const b2 = block(b1, "tc2", [{ txid: id("tc-cb2"), inputs: [], outputs: [{ script_pubkey: M, value: 50 }] }, { ...R, txid: upper(R.txid) }]);
   const b3 = block(b2, "tc3", [C]);            // the coinbase of height 1 again, now in lowercase
-  CHAIN = [b0, b1, b2, b3];
+  const att: Tx = {
+    txid: id("tc-attest"), inputs: [{ prev_txid: id("tc-cb2"), vout: 0 }], outputs: [{ script_pubkey: M, value: 49 }],
+    app: { type: "Attest", proposal_id: upper(R.txid), score: 1, confidence: 1 },
+  };
+  const b4 = block(b3, "tc4", [{ txid: id("tc-cb4"), inputs: [], outputs: [{ script_pubkey: M, value: 50 }] }, att]);
+  CHAIN = [b0, b1, b2, b3, b4];
   await syncOnce();
-  assert.equal(await indexedHeight(), 3, "the record's input found its coin: no author hold");
+  assert.equal(await indexedHeight(), 4, "the record's input found its coin: no author hold");
   const rows = JSON.parse(JSON.stringify(await store().all("SELECT txid, height FROM txs WHERE txid IN (?, ?) ORDER BY height", C.txid, R.txid)));
   assert.deepEqual(rows, [{ txid: C.txid, height: 1 }, { txid: R.txid, height: 2 }]);
   assert.deepEqual(JSON.parse(JSON.stringify(await store().all("SELECT height, txid FROM tx_repeats"))), [{ height: 3, txid: C.txid }],
@@ -47,4 +53,6 @@ test("a txid in upper case is stored, spent, repeated and answered in lowercase"
   const k = await get(`/key/${A}`);
   assert.deepEqual(k.key, { commitment: id("tc key"), txid: R.txid, height: 2 });
   assert.equal((await get(`/tx/${R.txid}`)).txid, R.txid, "HAPPY PATH: the lowercase id finds the transaction");
+  const atts = await get(`/proposal/${R.txid}/attestations`) as unknown as { txid: string; proposal_id: string }[];
+  assert.deepEqual(atts.map((a) => [a.txid, a.proposal_id]), [[att.txid, R.txid]], "the attestation is listed under its proposal");
 });

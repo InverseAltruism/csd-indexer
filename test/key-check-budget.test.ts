@@ -1,7 +1,8 @@
 // What one run of the key check costs (src/keycheck.ts), with CSD_KEY_CHECK_MAX=6 and CSD_KEY_CHECK_BUDGET_MS=800:
 // - a run asks about at most 6 addresses with a key record: the 3 with the newest record and 3 of the rest in address
-//   order after a cursor, asked slice, newest and sample in turn; the cursor starts at a random address and moves on
-//   by what the node answered, so every author is reached, also when every run is cut short;
+//   order after a cursor, asked slice, newest and sample in turn, the list that leads moving on each run; the cursor
+//   starts at a random address and moves on by what the node answered, so every author is reached, also when every
+//   run is cut short, and a node that answers one read per run still gets each list asked first in turn;
 // - it stops at the budget and reports what it compared; a run that compared nothing leaves the last comparison;
 // - the sync loop starts a run and does not wait on it, however long its store reads take;
 // - the sample is drawn from addresses with no key record: an author the run did not choose has a binding it did not
@@ -124,13 +125,31 @@ test("a slow node: each run stops at the budget, the next goes on from there, an
       assert.equal(kc.compared!.budget_spent, true, `run ${run}`);
       assert.ok(kc.compared!.checked < kc.compared!.selected, `${kc.compared!.checked} of ${kc.compared!.selected}`);
       assert.ok(took < 800 + 400, `the run took ${took} ms against a budget of 800`);
-      assert.equal(asked[0], after(prevCursor, 1)[0], `run ${run} begins after where the run before stopped`);
+      assert.equal(asked.find((a) => !newest.includes(a)), after(prevCursor, 1)[0], `run ${run}'s slice begins after where the run before stopped`);
       assert.notEqual(keyCheckCursor(), prevCursor, `run ${run} moved the cursor`);
       prevCursor = keyCheckCursor();
       for (const a of asked) seen.add(a);
       if (seen.size === AUTHORS.length) break;
     }
     assert.deepEqual([...seen].sort(), [...AUTHORS].sort(), "every author asked about while every run is cut short");
+  } finally { DELAY_MS = 0; }
+});
+
+test("a node that answers one read per run: the list asked first moves on, so the newest authors are compared too", async () => {
+  // 350 ms per read against 600 ms of budget before the reserve: the first read is answered, the second is cut off.
+  DELAY_MS = 350;
+  try {
+    const first: string[] = [];
+    for (let run = 0; run < 3; run++) {
+      asked.length = 0;
+      await checkKeysOnce();
+      const kc = currentKeyCheck()!;
+      assert.equal(kc.skipped, null, String(kc.skipped));
+      assert.equal(kc.compared!.checked, 1, `run ${run} compared ${kc.compared!.checked}`);
+      first.push(asked[0]!);
+    }
+    assert.ok(first.some((a) => newest.includes(a)), "a newest author was compared");
+    assert.ok(first.some((a) => !newest.includes(a)), "a slice author was compared");
   } finally { DELAY_MS = 0; }
 });
 
