@@ -386,7 +386,7 @@ class PgStore implements Store {
       getTypeParser: (oid: number, format?: string) =>
         oid === 20 || oid === 1700 ? exactParser : (types.getTypeParser as (o: number, f?: string) => unknown)(oid, format),
     } as unknown as import("pg").CustomTypesConfig;
-    this.schemaSafe = schema.replace(/[^a-zA-Z0-9_]/g, "");
+    this.schemaSafe = schema;   // CFG.pgSchema: letters, digits and underscores, not starting with a digit (config.ts)
     this.pool = new Pool({
       connectionString: url, max: opts.max, types: perPool,
       // CAIRN-IDX-POOL-1 / PG-7: per-acquire timeout; any single acquire fails after 10s rather

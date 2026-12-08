@@ -16,6 +16,13 @@ Rollback is a checkout of the release before; it reads nothing this version writ
   second. Their answers are unchanged.
 - `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`, when unset, take csd-codec's `KEY_RECORDS_FROM` and `PQ_HEIGHT` (both
   null in 0.1.22, so nothing changes); a setting that differs from a height the codec names stops the start.
+- The backend probe of `/tip` that picks the active node waits `CSD_RPC_TIMEOUT` when that is under 5 s, as the
+  other `/tip` reads do; it waited 5 s.
+- `/tx/:id/status`, `/proposal/:id` and `/proposal/:id/attestations` take an id in upper case as the stored lowercase
+  one; they answered 404 or an empty list. `/address/:a/reputation` answers 400 for a string that is not an address,
+  as the other address routes do; it answered an empty reputation.
+- A `CSD_INDEX_PG_SCHEMA` that keeps no letter, digit or underscore, or keeps one starting with a digit, stops the start
+  with a message; it reached Postgres as an empty or invalid schema name.
 - The waiting-reward rule takes `COINBASE_MATURITY` (100) from csd-codec in place of its own copy; the value is the
   same.
 - A key record row whose txid is not 0x and 64 hex digits is counted in `records_unreadable` and left out, as a row

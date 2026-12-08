@@ -174,7 +174,7 @@ export const tipTimeoutMs = Math.min(TIP_PROBE_MS, CFG.rpcTimeoutMs);
 
 async function tipOf(base: string): Promise<{ height: number; chainwork: bigint; tipHash: string | null } | null> {
   try {
-    const res = await fetch(base + "/tip", { signal: AbortSignal.timeout(TIP_PROBE_MS) });
+    const res = await fetch(base + "/tip", { signal: AbortSignal.timeout(tipTimeoutMs) });
     if (!res.ok) return null;
     const j: any = await res.json();
     const height = tipHeight(j);

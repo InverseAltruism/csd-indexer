@@ -28,7 +28,7 @@ export const CFG = {
   // e.g. CSD_INDEX_PG=postgres://csd:***@127.0.0.1:5432/csd_index
   pg: env("CSD_INDEX_PG", ""),
   // Postgres schema (namespace) for all tables; lets several indexers share one database.
-  pgSchema: env("CSD_INDEX_PG_SCHEMA", "public"),
+  pgSchema: pgSchema(),
   // Postgres pool size for the readers; the block writer has one more connection of its own (db.ts writer()).
   pgPoolSize: num("CSD_INDEX_PG_POOL", 10),
   // HTTP bind for the REST + streaming API (8789 node, 8790 miner, 7777 cairn).
@@ -147,6 +147,14 @@ function heightOrNull(k: string): number | null {
   const n = Number(raw);
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new Error(`[config] ${k}=${JSON.stringify(raw)} is not a block height`);
   return n;
+}
+/** CSD_INDEX_PG_SCHEMA's letters, digits and underscores (`public` when unset); throws when that leaves no name, or one
+ *  that starts with a digit, which Postgres would not take unquoted. */
+function pgSchema(): string {
+  const raw = env("CSD_INDEX_PG_SCHEMA", "public");
+  const safe = raw.replace(/[^a-zA-Z0-9_]/g, "");
+  if (!/^[a-zA-Z_]/.test(safe)) throw new Error(`[config] CSD_INDEX_PG_SCHEMA=${JSON.stringify(raw)} gives no schema name (letters, digits and underscores, not starting with a digit)`);
+  return safe;
 }
 /** K and H, checked as csd-light's fold checks them (a named K above 0, H only with K, K at most H). */
 function keyRules(): KeyRecordRules {
