@@ -14,6 +14,8 @@ Rollback is a checkout of the release before; it reads nothing this version writ
 - `/key/:a`, `/exposure` and the key check fold each address's records in one call, so the cost grows with an
   address's record count, not its square: 10,000 records of one address took about 12 s and now take well under a
   second. Their answers are unchanged.
+- `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`, when unset, take csd-codec's `KEY_RECORDS_FROM` and `PQ_HEIGHT` (both
+  null in 0.1.22, so nothing changes); a setting that differs from a height the codec names stops the start.
 - The waiting-reward rule takes `COINBASE_MATURITY` (100) from csd-codec in place of its own copy; the value is the
   same.
 - A key record row whose txid is not 0x and 64 hex digits is counted in `records_unreadable` and left out, as a row

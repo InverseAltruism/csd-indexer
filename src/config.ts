@@ -2,6 +2,7 @@
 // so a third party can point it at their own node + paths and run an identical
 // indexer (determinism is the audit; see the roadmap's honest limits).
 import { readFileSync } from "node:fs";
+import { KEY_RECORDS_FROM, PQ_HEIGHT } from "@inversealtruism/csd-codec";
 import { applyKeyRecords, emptyKeyRecordState, type KeyRecordRules } from "@inversealtruism/csd-light";
 
 // The unwind floor when neither CSD_INDEX_CHECKPOINT_FLOOR nor CSD_INDEX_CHECKPOINT_FILE gives one. Declared before
@@ -149,7 +150,22 @@ function heightOrNull(k: string): number | null {
 }
 /** K and H, checked as csd-light's fold checks them (a named K above 0, H only with K, K at most H). */
 function keyRules(): KeyRecordRules {
-  const rules = { keyRecordsFrom: heightOrNull("CSD_KEY_RECORDS_FROM"), pqHeight: heightOrNull("CSD_PQ_HEIGHT") };
+  return keyRulesFrom(
+    { keyRecordsFrom: heightOrNull("CSD_KEY_RECORDS_FROM"), pqHeight: heightOrNull("CSD_PQ_HEIGHT") },
+    { keyRecordsFrom: KEY_RECORDS_FROM, pqHeight: PQ_HEIGHT },
+  );
+}
+/** The settings' K and H, each taken from csd-codec's (`codec`) when unset; a setting that differs from a named codec
+ *  value throws. Then the fold's own check. Exported for test/config-key-rules.test.ts. */
+export function keyRulesFrom(set: KeyRecordRules, codec: KeyRecordRules): KeyRecordRules {
+  const pick = (name: string, s: number | null, c: number | null): number | null => {
+    if (s !== null && c !== null && s !== c) throw new Error(`[config] ${name}=${s} differs from ${c}, the height the pinned csd-codec names`);
+    return s ?? c;
+  };
+  const rules = {
+    keyRecordsFrom: pick("CSD_KEY_RECORDS_FROM", set.keyRecordsFrom, codec.keyRecordsFrom),
+    pqHeight: pick("CSD_PQ_HEIGHT", set.pqHeight, codec.pqHeight),
+  };
   try { applyKeyRecords(emptyKeyRecordState(), [], rules); } catch (e) {
     throw new Error(`[config] CSD_KEY_RECORDS_FROM=${rules.keyRecordsFrom ?? ""} CSD_PQ_HEIGHT=${rules.pqHeight ?? ""}: ${(e as Error).message}`);
   }

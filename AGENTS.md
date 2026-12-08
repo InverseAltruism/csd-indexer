@@ -124,8 +124,9 @@ is a narrative in `docs/incidents/README.md`.
   `test/author-hold.test.ts`, `test/miner-column.test.ts`, `test/first-occurrence-floor.test.ts`.
 - Key map: an address's binding is csd-light's `applyKeyRecords` over the key records the index stored (`proposals` in
   `KEY_RECORD_DOMAIN`, author `proposer`, place height and `txs.pos`), folded on read under K and H from
-  `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`; no table of its own, so unwind, replay and a change of K or H need
-  nothing. A K or H that is not a height, or a pair the fold refuses, stops the start. The comparison with the node's
+  `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`, each csd-codec's `KEY_RECORDS_FROM` or `PQ_HEIGHT` when unset; no table
+  of its own, so unwind, replay and a change of K or H need nothing. A K or H that is not a height, a setting that
+  differs from a height the codec names, or a pair the fold refuses, stops the start (`test/config-key-rules.test.ts`). The comparison with the node's
   `/key` counts every disagreement, logs and lists the first 10 in `/health` `keyCheck`, never stops the indexer, and
   compares only at the index's tip with a node whose `/rules` names H and whose `/key` names K: an answer that names
   its tip at that tip, one that names none while the node's tip before and after the run is the index's. A busy

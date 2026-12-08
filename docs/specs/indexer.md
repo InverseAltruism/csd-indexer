@@ -368,8 +368,9 @@ attestation's `proposal_id`, so the store compares and joins ids as one text (`t
 chain order, leaves out a row with no author, and folds each address's rows with csd-light's `applyKeyRecords` in
 one call, which reports through `onBind` the records that bound (one row a call costs the square of the address's
 record count; `test/key-plan.test.ts` folds 20,000 records of one address under a 5-second bound), under `CFG.keyRules`
-(K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, parsed and checked against the fold's own rule check at start;
-a value that is not a height or a pair no node build can have stops the start). Nothing is stored apart from the rows,
+(K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, each csd-codec's `KEY_RECORDS_FROM` or `PQ_HEIGHT` when unset,
+parsed and checked against the fold's own rule check at start; a value that is not a height, a setting that differs
+from a height the codec names, or a pair no node build can have stops the start). Nothing is stored apart from the rows,
 so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives, and no migration exists.
 The fold is applied per author, one record at a time, which equals one fold over every row because the rule reads and
 writes only the author's entry; a record `binds` when its step changed the author's binding, and the commitments an
