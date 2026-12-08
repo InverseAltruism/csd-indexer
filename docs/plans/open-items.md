@@ -5,9 +5,6 @@ Status: open list, 2026-10-26. Ideas carried over from the "Gotchas" section of 
 - A server-side inclusion-verification convenience endpoint.
 - Humanized registration labels in the explorer.
 - A second independent indexer for cross-checking.
-- Import `COINBASE_MATURITY` from csd-codec once the pin carries it (noted 2026-12-07). The waiting-reward rule
-  (`src/queries.ts` `rewardWaits`) keeps a copy of the node's 100 because csd-codec 0.1.20 exports none; csd-sdk's
-  0.1.21 work adds it. `test/reward-wait.test.ts` fails once the pinned package exports it.
 - A blocks list behind a "View all" on the explorer home (the design preview has one): it needs a height-range route;
   `/blocks/recent` stops at 50 (noted 2026-10-26).
 - A newest-first cursor on `/domain/:d/proposals` (a `before` height): the explorer's Load more asks for the newest 100

@@ -3,6 +3,7 @@
 //
 // Integer columns arrive from the store as number-when-exact / bigint-past-2^53 (see
 // db.ts); amt() turns the big ones into decimal strings so JSON never sees a BigInt.
+import { COINBASE_MATURITY } from "@inversealtruism/csd-codec";
 import { store, joinSum, snapshot } from "./db.js";
 
 export interface BlockRow { height: number; hash: string; prev: string; merkle: string; time: number; bits: number; nonce: number; version: number; tx_count: number; chainwork: string; }
@@ -166,9 +167,8 @@ export const UTXO_PAGE_SQL = utxoPageSql(false, false);
 export const UTXO_PAGE_MARKED_SQL = utxoPageSql(true, false);
 
 // From H a block reward is spendable COINBASE_MATURITY blocks after its block, judged by the height of the next block,
-// also for a reward mined before H (the node's COINBASE_MATURITY); before H nothing waits. The pinned csd-codec does not
-// export it yet; test/reward-wait.test.ts fails once it does, so this copy gives way to the import.
-export const COINBASE_MATURITY = 100;
+// also for a reward mined before H; before H nothing waits.
+export { COINBASE_MATURITY };
 /** Whether the block after `tip` cannot spend a reward of block `height`, under H `pqHeight`. */
 export function rewardWaits(height: number, tip: number, pqHeight: number): boolean {
   const next = tip + 1;

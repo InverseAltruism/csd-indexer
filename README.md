@@ -147,7 +147,7 @@ The extras:
   set the binding under `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`: from K the first record binds, a later one before
   H changes nothing, and from H each record replaces the binding; a record below K, or any record while K is unset,
   binds nothing. A record that blocks hold twice (it spent a coinbase output that a repeated coinbase made again) is
-  listed at each place and counts at each, as at the node. The commitments the address has had are the records with
+  listed at each place and counts at its first only, as at the node. The commitments the address has had are the records with
   `binds`; when `records_cut` is true the list is not all of them. There is no `pending`: the indexer sees no pool. A
   malformed address is 400, an empty index 503.
 - `GET /exposure`: coins in base units, and how many addresses hold them, at addresses that have spent a coin (their

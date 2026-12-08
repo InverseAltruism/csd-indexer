@@ -123,9 +123,9 @@ test("a reorganization that drops the block of A's newest record gives A back th
 });
 
 // A coinbase is not unique before H: when one repeats byte for byte, the coin it pays exists again, and a key record that
-// spent the first can be mined again. The node applies every occurrence (apply_key_record runs for each transaction of
-// each block), so the index folds the record at each of its places (txs and tx_repeats).
-test("a key record mined a second time counts at its second place: below K first, at K again, it binds there", async () => {
+// spent the first can be held by a later block. The node counts a record at its first place only, so a record first
+// held below K binds nothing at its second place from K; both places are listed.
+test("a key record held at a second place counts at its first: below K first, at K again, it binds nothing", async () => {
   await resetStoreForTests();
   const M = "0x" + "0c".repeat(20);
   const coin = (t: string, to = M): Tx => ({ txid: id(`km-rep-cb-${t}`), inputs: [], outputs: [{ script_pubkey: to, value: 50 }] });
@@ -134,21 +134,71 @@ test("a key record mined a second time counts at its second place: below K first
     txid: id("km-rep-R"), inputs: [{ prev_txid: C.txid, vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
     app: { type: "Propose", domain: "csd.key", payload_hash: KA, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
   };
+  const R2: Tx = {
+    txid: id("km-rep-R2"), inputs: [{ prev_txid: id("km-rep-cb-5"), vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
+    app: { type: "Propose", domain: "csd.key", payload_hash: KB, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
+  };
   const r0 = block(null, "kmr0", [coin("0")]);
   const r1 = block(r0, "kmr1", [C]);
   const r2 = block(r1, "kmr2", [coin("2"), R]);      // below K (3): binds nothing
   const r3 = block(r2, "kmr3", [coin("3")]);
   const r4 = block(r3, "kmr4", [C]);                 // the same coinbase again: C:0 exists again
-  const r5 = block(r4, "kmr5", [coin("5"), R]);      // R again, at or above K: binds A here
+  const r5 = block(r4, "kmr5", [coin("5", A), R]);   // R at a second place, at or above K: binds nothing
   CHAIN = [r0, r1, r2, r3, r4, r5];
   await syncOnce();
   assert.equal(await indexedHeight(), 5);
   const a = (await get(`/key/${A}`)).body;
-  assert.deepEqual(a.key, { commitment: KA, txid: R.txid, height: 5 });
+  assert.equal(a.key, null);
   assert.deepEqual(a.records, [
     { commitment: KA, txid: R.txid, height: 2, pos: 1, binds: false },
-    { commitment: KA, txid: R.txid, height: 5, pos: 1, binds: true },
+    { commitment: KA, txid: R.txid, height: 5, pos: 1, binds: false },
   ]);
+  const r6 = block(r5, "kmr6", [coin("6"), R2]);     // a fresh record of A at H: it binds
+  CHAIN = [r0, r1, r2, r3, r4, r5, r6];
+  await syncOnce();
+  const a2 = (await get(`/key/${A}`)).body;
+  assert.deepEqual(a2.key, { commitment: KB, txid: R2.txid, height: 6 }, "HAPPY PATH: a fresh record binds");
+  assert.equal(a2.records[2].binds, true);
+});
+
+// The fold is given the payload the index keeps and each row's txid. A record held at two places binds nothing at the
+// second; after a reorganization that drops its first place the record's first place is in the new branch, and it binds
+// there; after one that drops that block too it binds nothing and is not listed.
+test("first places through reorganizations: a record held twice, then first held at K, then gone", async () => {
+  await resetStoreForTests();
+  const M = "0x" + "0d".repeat(20);
+  const coin = (t: string, to = M): Tx => ({ txid: id(`km-rb-cb-${t}`), inputs: [], outputs: [{ script_pubkey: to, value: 50 }] });
+  const C = coin("same", A);
+  const R: Tx = {
+    txid: id("km-rb-R"), inputs: [{ prev_txid: C.txid, vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
+    app: { type: "Propose", domain: "csd.key", payload_hash: KA, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
+  };
+  const r0 = block(null, "kmrb0", [coin("0")]);
+  const r1 = block(r0, "kmrb1", [C]);
+  const r2 = block(r1, "kmrb2", [coin("2"), R]);       // below K (3)
+  const r3 = block(r2, "kmrb3", [coin("3")]);
+  const r4 = block(r3, "kmrb4", [C]);
+  const r5 = block(r4, "kmrb5", [coin("5"), R]);       // a second place: binds nothing
+  CHAIN = [r0, r1, r2, r3, r4, r5];
+  await syncOnce();
+  const held = (await get(`/key/${A}`)).body;
+  assert.equal(held.key, null);
+  assert.deepEqual(held.records.map((r: { height: number; binds: boolean }) => [r.height, r.binds]), [[2, false], [5, false]]);
+  const q2 = block(r1, "kmrbq2", [coin("q2")]);
+  const q3 = block(q2, "kmrbq3", [coin("q3")]);
+  const q4 = block(q3, "kmrbq4", [coin("q4"), R], 9000);   // R's first place is now at K
+  CHAIN = [r0, r1, q2, q3, q4];
+  assert.equal((await syncOnce()).reorgs, 1);
+  const bound = (await get(`/key/${A}`)).body;
+  assert.deepEqual(bound.key, { commitment: KA, txid: R.txid, height: 4 }, "HAPPY PATH: the record binds at its first place");
+  assert.deepEqual(bound.records.map((r: { height: number; binds: boolean }) => [r.height, r.binds]), [[4, true]]);
+  assert.equal(bound.records_unreadable, 0);
+  const q4x = block(q3, "kmrbq4x", [coin("q4x")], 20000);
+  CHAIN = [r0, r1, q2, q3, q4x];
+  assert.equal((await syncOnce()).reorgs, 1);
+  const gone = (await get(`/key/${A}`)).body;
+  assert.equal(gone.key, null);
+  assert.equal(gone.records_total, 0);
 });
 
 // An address can author any number of records, each at its fee: /key/:a lists the first KEY_RECORDS_MAX in chain order
@@ -204,4 +254,11 @@ test("a key record row the fold cannot read is counted and left out; the address
   assert.equal(e.body.bound.addresses, 1);
   assert.equal(e.body.records_unreadable, 1);
   assert.equal((await get(`/key/${A}`)).body.records_unreadable, 0, "HAPPY PATH: an address with readable records only");
+  // A row whose txid is not one as the node writes it is refused by the fold alone, and left out the same way.
+  const { foldKeys, keyTopicRows } = await import("../src/keys.js");
+  const rows = await keyTopicRows([V]);
+  const odd = { ...rows.find((r) => r.txid === good.txid)!, txid: "0x1234", pos: 3 };
+  const k = foldKeys([...rows, odd], { keyRecordsFrom: 3, pqHeight: 6 }).get(V)!;
+  assert.equal(k.unreadable, 2);
+  assert.deepEqual(k.key, { commitment: id("km-bad-good-key"), txid: good.txid, height: 4 });
 });

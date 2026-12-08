@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.20
+
+Operator: nothing to migrate, no new table, index or column. With `CSD_KEY_RECORDS_FROM` unset no key record binds,
+as before, and every other answer and stored row is as in 0.3.19.
+Rollback is a checkout of the release before; it reads nothing this version writes.
+
+- Pins `@inversealtruism/csd-codec` 0.1.22, `csd-crypto` 0.1.25, `csd-light` 0.1.31 and, for the tests,
+  `csd-vectors` 0.1.19.
+- The key map counts a key record at its first place only, as the node does since its first-appearance rule
+  (csd-light 0.1.30): a record that blocks hold twice is listed at each place and binds nothing at the second. The
+  fold is given each row's txid, since the index keeps a record's payload and not its bytes.
+- `/key/:a`, `/exposure` and the key check fold each address's records in one call, so the cost grows with an
+  address's record count, not its square: 10,000 records of one address took about 12 s and now take well under a
+  second. Their answers are unchanged.
+- The waiting-reward rule takes `COINBASE_MATURITY` (100) from csd-codec in place of its own copy; the value is the
+  same.
+- A key record row whose txid is not 0x and 64 hex digits is counted in `records_unreadable` and left out, as a row
+  with an unreadable payload is.
+
 ## 0.3.19
 
 Operator: nothing to migrate, no new table, index or column. `CSD_RPC_TIMEOUT` defaults to 25000 (it was 10000) and
