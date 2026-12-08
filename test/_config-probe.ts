@@ -20,4 +20,5 @@ process.stdout.write(JSON.stringify({
   keyRules: CFG.keyRules,
   keyCheckMax: CFG.keyCheckMax,
   keyCheckBudgetMs: CFG.keyCheckBudgetMs,
+  pgSchema: CFG.pgSchema,
 }));

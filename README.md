@@ -36,15 +36,15 @@ docker run -p 8793:8793 -v csd-index:/data -e CSD_RPC=http://host.docker.interna
 | `CSD_RPC` | `http://127.0.0.1:8789` | the CSD node to read from |
 | `CSD_INDEX_DB` | `./csd-index.db` | the database file (SQLite; no native build needed) |
 | `CSD_INDEX_PG` | *(unset)* | a Postgres URL, set it to use Postgres instead of SQLite (see below) |
-| `CSD_INDEX_PG_SCHEMA` | `public` | Postgres schema (namespace) for the tables |
+| `CSD_INDEX_PG_SCHEMA` | `public` | Postgres schema (namespace) for the tables; its letters, digits and underscores are kept, and a value that keeps none or starts with a digit stops the start |
 | `CSD_INDEX_PG_POOL` | `10` | Postgres connection-pool size for the API's reads (the block writer has one more connection of its own) |
 | `CSD_INDEX_LISTEN` | `127.0.0.1:8793` | where the explorer + API listen |
 | `CSD_INDEX_FROM` | `0` | first block to index |
 | `CSD_CONFIRMATIONS_FINAL` | `6` | confirmations at which `/tx/:id/status` says `final` and an event says `confirmed` (a deeper reorg is still followed) |
 | `CSD_INDEX_CHECKPOINT_FLOOR` | *(unset)* | the height below which the index is never unwound: the newest SPV checkpoint your clients ship; wins over the file below |
 | `CSD_INDEX_CHECKPOINT_FILE` | *(unset)* | a file holding that height as one number (e.g. `/path/to/checkpoint`), read at every start; a file that is missing or holds no positive number logs one warning and leaves the floor at `38142`, the floor when neither is set |
-| `CSD_KEY_RECORDS_FROM` | *(unset)* | K, the height key records count from, as the node release that names the fork height gives it; unset, no key record binds |
-| `CSD_PQ_HEIGHT` | *(unset)* | H, the fork height, from which a key record replaces the address's binding and a block reward waits 100 blocks (`waiting` on `/address/:a/utxo` and `/address/:a`); needs K, and K at most H. A value of either that is not a height, or a pair no node release can have, stops the start |
+| `CSD_KEY_RECORDS_FROM` | *(unset)* | K, the height key records count from, as the node release that names the fork height gives it; unset, csd-codec's `KEY_RECORDS_FROM` (null in the pinned release: no key record binds) |
+| `CSD_PQ_HEIGHT` | *(unset)* | H, the fork height, from which a key record replaces the address's binding and a block reward waits 100 blocks (`waiting` on `/address/:a/utxo` and `/address/:a`); needs K, and K at most H; unset, csd-codec's `PQ_HEIGHT` (null in the pinned release). A value of either that is not a height, one that differs from a height the codec names, or a pair no node release can have, stops the start |
 | `CSD_KEY_CHECK_SECS` | `600` | seconds between two comparisons of the key map with the node's `/key` (in `npm run run-all`) |
 | `CSD_KEY_CHECK_MAX` | `256` | addresses with a key record one comparison asks the node about at most; a value below 2 takes the default |
 | `CSD_KEY_CHECK_BUDGET_MS` | `30000` | milliseconds one comparison may take, the node's answers included; past it the comparison reports what it compared |
@@ -147,7 +147,7 @@ The extras:
   set the binding under `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`: from K the first record binds, a later one before
   H changes nothing, and from H each record replaces the binding; a record below K, or any record while K is unset,
   binds nothing. A record that blocks hold twice (it spent a coinbase output that a repeated coinbase made again) is
-  listed at each place and counts at each, as at the node. The commitments the address has had are the records with
+  listed at each place and counts at its first only, as at the node. The commitments the address has had are the records with
   `binds`; when `records_cut` is true the list is not all of them. There is no `pending`: the indexer sees no pool. A
   malformed address is 400, an empty index 503.
 - `GET /exposure`: coins in base units, and how many addresses hold them, at addresses that have spent a coin (their

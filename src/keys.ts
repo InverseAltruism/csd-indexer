@@ -4,7 +4,7 @@
 // stored apart: the map is folded from those rows on read, so an unwind, a replay and a change of K or H at a restart
 // each give the map a fresh index would.
 import { KEY_RECORD_DOMAIN, type Tx } from "@inversealtruism/csd-codec";
-import { applyKeyRecords, emptyKeyRecordState, keyRecordCommitment, type KeyRecordRules, type KeyRecordState } from "@inversealtruism/csd-light";
+import { applyKeyRecords, emptyKeyRecordState, keyRecordCommitment, type KeyRecordEntry, type KeyRecordRules } from "@inversealtruism/csd-light";
 import { store, snapshot } from "./db.js";
 import { amt, tipRow } from "./queries.js";
 
@@ -26,9 +26,8 @@ const noKeys = (): AddressKeys => ({ key: null, records: [], recordsTotal: 0, un
 /** Key records /key/:a lists at most; the binding is folded from all of them, and `records_cut` says the list stops. */
 export const KEY_RECORDS_MAX = 1000;
 
-// A record has a row at each place a block holds it: txs at its first, tx_repeats at a later one (a repeated coinbase
-// re-creates the coin it spent). The node applies every occurrence, so every place is a fold entry; the author is the
-// first row's, since the same bytes spend the same re-created coin. Exported for test/key-plan.test.ts.
+// A record has a row at each place a block holds it: txs at its first, tx_repeats at a later one. Every place is a fold
+// entry, since the fold counts a txid at its first place only; the author is the first row's. Exported for test/key-plan.test.ts.
 export const topicSql = (where: string) =>
   "SELECT p.txid, p.proposer AS address, p.domain, p.payload_hash, p.uri, p.expires_epoch, t.height, t.pos FROM proposals p " +
   "JOIN (SELECT txid, height, pos FROM txs UNION ALL SELECT txid, height, pos FROM tx_repeats) t ON t.txid = p.txid " +
@@ -70,36 +69,60 @@ const payloadTx = (r: KeyTopicRow): Tx => ({
 
 /**
  * Every address's keys from `rows` (chain order) under `rules`. Rows that are not exactly a key record are left out of
- * the records. Each address is folded on its own, one record at a time: the fold reads and writes only the author's
- * entry, so this equals one fold over all rows, and a record "binds" when its step changed the author's binding. Every
- * row is folded; only the first `recordsMax` records of each address are kept as views. A row the fold refuses (a
- * payload_hash that is not 32 bytes, which our node never prints) is counted in `unreadable` and left out, so it takes
- * no other record down with it.
+ * the records. Each address's records are folded in one call (one entry a call costs the square of their number): the
+ * fold reads and writes only the author's entry, so this equals one fold over all rows, and a record "binds" when the
+ * fold reports it set the author's binding. Every row is folded; only the first `recordsMax` records of each address
+ * are kept as views. A row the fold refuses alone (a payload_hash that is not 32 bytes, which our node never prints) is
+ * counted in `unreadable` and left out, so it takes no other record down with it.
  */
 export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, recordsMax = Number.POSITIVE_INFINITY): Map<string, AddressKeys> {
   const out = new Map<string, AddressKeys>();
-  const states = new Map<string, KeyRecordState>();
+  type Run = { entries: KeyRecordEntry[]; views: Map<KeyRecordEntry, KeyRecordView> };
+  const runs = new Map<string, Run>();
   for (const r of rows) {
     const tx = payloadTx(r);
-    const before = states.get(r.address) ?? emptyKeyRecordState();
-    let commitment: string | null, after: KeyRecordState;
+    const entry: KeyRecordEntry = { tx, txid: r.txid, author: r.address, height: Number(r.height), pos: Number(r.pos) };
+    let commitment: string | null;
     try {
       commitment = keyRecordCommitment(tx);
       if (commitment === null) continue;
-      after = applyKeyRecords(before, [{ tx, author: r.address, height: Number(r.height), pos: Number(r.pos) }], rules);
+      applyKeyRecords(emptyKeyRecordState(), [entry], rules);
     } catch {
       const keys = out.get(r.address) ?? noKeys();
       keys.unreadable++;
       out.set(r.address, keys);
       continue;
     }
-    states.set(r.address, after);
-    const binds = after.keys.get(r.address) !== before.keys.get(r.address);
-    const view: KeyRecordView = { commitment, txid: r.txid, height: Number(r.height), pos: Number(r.pos), binds };
+    const run: Run = runs.get(r.address) ?? { entries: [], views: new Map() };
+    runs.set(r.address, run);
+    run.entries.push(entry);
     const keys = out.get(r.address) ?? noKeys();
-    if (keys.recordsTotal++ < recordsMax) keys.records.push(view);
-    if (binds) keys.key = { commitment, txid: r.txid, height: view.height };
     out.set(r.address, keys);
+    if (keys.recordsTotal++ < recordsMax) {
+      const view: KeyRecordView = { commitment, txid: r.txid, height: entry.height, pos: entry.pos, binds: false };
+      keys.records.push(view);
+      run.views.set(entry, view);
+    }
+  }
+  for (const [address, run] of runs) {
+    const keys = out.get(address)!;
+    let state: ReturnType<typeof emptyKeyRecordState>;
+    try {
+      state = applyKeyRecords(emptyKeyRecordState(), run.entries, rules, (e) => {
+        const view = run.views.get(e);
+        if (view) view.binds = true;
+      });
+    } catch {
+      // Rows out of chain order (an unsorted call or a damaged table) refuse the address's fold as a whole: its records
+      // are counted unreadable and its key is unknown, as a row refused alone is.
+      keys.unreadable += run.entries.length;
+      keys.recordsTotal = 0;
+      keys.records = [];
+      keys.key = null;
+      continue;
+    }
+    const b = state.keys.get(address);
+    keys.key = b ? { commitment: b.commitment, txid: b.txid, height: b.height } : null;
   }
   return out;
 }

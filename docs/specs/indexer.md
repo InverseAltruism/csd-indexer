@@ -232,8 +232,7 @@ The endpoint list for integrators is `README.md` "The API"; keep it in step with
   reads its totals row and the address's unspent outputs of the last 100 blocks in one `snapshot()`. With H unset both
   answers are as before, field for field (`test/address-utxo.test.ts`, `test/reward-wait.test.ts`). A repeated
   coinbase keeps its first height here (first occurrence) where the node's coin takes the later one; repeats are
-  historical, far below any H. `COINBASE_MATURITY` is a copy until the pinned csd-codec exports it
-  (`test/reward-wait.test.ts` fails once it does).
+  historical, far below any H. `COINBASE_MATURITY` is csd-codec's.
 - CSD extras: `/domains`; `/domain/:d/proposals`; `/proposal/:id[/attestations]`, keyset-paginated, which is how the
   CairnX resolver fetches complete attestation lists; `/blocks/at-or-after/:time` (the lowest height whose time is at
   or after, over `idx_blocks_time`); `/proposals` and `/attestations` (chain order, a snapshot block `at` and an
@@ -355,23 +354,26 @@ Key map. A key record is a Propose in csd-codec's `KEY_RECORD_DOMAIN` whose text
 expiry fits 32 bits (csd-light `keyRecordCommitment`); its author is the row's `proposer`, the owner of the coin input 0
 spends (Authors, above), and it has a place at each height and position a block holds it: its `txs` row's and every
 `tx_repeats` row's. A record is held twice when it spent a coinbase output that a repeated coinbase made again; the
-node applies each occurrence, and so does the map (`test/key-map.test.ts`). `tx_repeats` has no index on `txid`: its
+node counts it at its first place only, and so does the map, which gives the fold every place with the row's txid
+(`test/key-map.test.ts`). `tx_repeats` has no index on `txid`: its
 rows come only from repeated coinbases and what spends them, which only miners make. One address's rows are a seek on
 `idx_prop_domain_proposer` (`proposals(domain, proposer, height)`, `KEY_INDEX_DDL`, built at start like every index)
 and a key lookup in `txs` per row (`test/key-plan.test.ts` pins the plan on both backends). `/key/:a` folds every
 record of the address and lists the first `KEY_RECORDS_MAX` (1,000), with `records_total` and `records_cut`;
-`/exposure` folds the whole topic and keeps no record list. A row the fold refuses (csd-light's `keyRecordCommitment`
+`/exposure` folds the whole topic and keeps no record list. A row the fold refuses alone (csd-light's `keyRecordCommitment`
 throws on a `payload_hash` that is not 32 bytes, which our node never writes: it is a 32-byte array printed as 0x
-and 64 hex digits) is counted as `records_unreadable` and left out, so it takes no other record or route down
+and 64 hex digits; the fold refuses a txid that is not 0x and 64 hex digits) is counted as `records_unreadable` and left out, so it takes no other record or route down
 (`test/key-map.test.ts`). `src/rpc.ts` `blockByHeight` lowercases a transaction's txid, its inputs' txids and an
 attestation's `proposal_id`, so the store compares and joins ids as one text (`test/txid-case.test.ts`). `src/keys.ts` reads the places of the domain's rows in
-chain order, leaves out a row with no author, and folds them with csd-light's `applyKeyRecords`
-under `CFG.keyRules`
-(K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, parsed and checked against the fold's own rule check at start;
-a value that is not a height or a pair no node build can have stops the start). Nothing is stored apart from the rows,
+chain order, leaves out a row with no author, and folds each address's rows with csd-light's `applyKeyRecords` in
+one call, which reports through `onBind` the records that bound (one row a call costs the square of the address's
+record count; `test/key-plan.test.ts` folds 20,000 records of one address under a 5-second bound), under `CFG.keyRules`
+(K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, each csd-codec's `KEY_RECORDS_FROM` or `PQ_HEIGHT` when unset,
+parsed and checked against the fold's own rule check at start; a value that is not a height, a setting that differs
+from a height the codec names, or a pair no node build can have stops the start). Nothing is stored apart from the rows,
 so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives, and no migration exists.
-The fold is applied per author, one record at a time, which equals one fold over every row because the rule reads and
-writes only the author's entry; a record `binds` when its step changed the author's binding, and the commitments an
+Folding each author's rows apart equals one fold over every row, because the rule reads and writes only the author's
+entry; a record `binds` when the fold reports through `onBind` that it set the author's binding, and the commitments an
 address has had are its records that bind. The fold takes a transaction and reads only its payload and its txid; the
 index holds no transaction bytes, so the fold gets a transaction built from the payload alone and a binding's txid is
 the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases through `rpc.blockByHeight`,

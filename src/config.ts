@@ -2,6 +2,7 @@
 // so a third party can point it at their own node + paths and run an identical
 // indexer (determinism is the audit; see the roadmap's honest limits).
 import { readFileSync } from "node:fs";
+import { KEY_RECORDS_FROM, PQ_HEIGHT } from "@inversealtruism/csd-codec";
 import { applyKeyRecords, emptyKeyRecordState, type KeyRecordRules } from "@inversealtruism/csd-light";
 
 // The unwind floor when neither CSD_INDEX_CHECKPOINT_FLOOR nor CSD_INDEX_CHECKPOINT_FILE gives one. Declared before
@@ -27,7 +28,7 @@ export const CFG = {
   // e.g. CSD_INDEX_PG=postgres://csd:***@127.0.0.1:5432/csd_index
   pg: env("CSD_INDEX_PG", ""),
   // Postgres schema (namespace) for all tables; lets several indexers share one database.
-  pgSchema: env("CSD_INDEX_PG_SCHEMA", "public"),
+  pgSchema: pgSchema(),
   // Postgres pool size for the readers; the block writer has one more connection of its own (db.ts writer()).
   pgPoolSize: num("CSD_INDEX_PG_POOL", 10),
   // HTTP bind for the REST + streaming API (8789 node, 8790 miner, 7777 cairn).
@@ -108,8 +109,9 @@ export const CFG = {
   maxSubKeys: num("CSD_INDEX_MAX_SUB", 1000),
   maxStreamBuffer: num("CSD_INDEX_MAX_SSE_BUFFER", 4 * 1024 * 1024),
   // K and H of the key map (src/keys.ts): CSD_KEY_RECORDS_FROM, the height key records count from, and CSD_PQ_HEIGHT,
-  // the fork height, each null while unset or empty; with K null no record counts. Unlike the knobs above, a value that
-  // is not a height, or a pair no node build can have, stops the start: a typo read as "unset" would bind nobody.
+  // the fork height, each csd-codec's KEY_RECORDS_FROM or PQ_HEIGHT while unset or empty; with K null no record counts.
+  // Unlike the knobs above, a value that is not a height, a setting that differs from a height the codec names, or a
+  // pair no node build can have, stops the start: a typo read as "unset" would bind nobody.
   keyRules: keyRules(),
   // Seconds between two runs of the comparison with the node's /key (src/keycheck.ts), in the `run` loop.
   keyCheckSecs: num("CSD_KEY_CHECK_SECS", 600),
@@ -147,9 +149,32 @@ function heightOrNull(k: string): number | null {
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new Error(`[config] ${k}=${JSON.stringify(raw)} is not a block height`);
   return n;
 }
+/** CSD_INDEX_PG_SCHEMA's letters, digits and underscores (`public` when unset); throws when that leaves no name, or one
+ *  that starts with a digit, which Postgres would not take unquoted. */
+function pgSchema(): string {
+  const raw = env("CSD_INDEX_PG_SCHEMA", "public");
+  const safe = raw.replace(/[^a-zA-Z0-9_]/g, "");
+  if (!/^[a-zA-Z_]/.test(safe)) throw new Error(`[config] CSD_INDEX_PG_SCHEMA=${JSON.stringify(raw)} gives no schema name (letters, digits and underscores, not starting with a digit)`);
+  return safe;
+}
 /** K and H, checked as csd-light's fold checks them (a named K above 0, H only with K, K at most H). */
 function keyRules(): KeyRecordRules {
-  const rules = { keyRecordsFrom: heightOrNull("CSD_KEY_RECORDS_FROM"), pqHeight: heightOrNull("CSD_PQ_HEIGHT") };
+  return keyRulesFrom(
+    { keyRecordsFrom: heightOrNull("CSD_KEY_RECORDS_FROM"), pqHeight: heightOrNull("CSD_PQ_HEIGHT") },
+    { keyRecordsFrom: KEY_RECORDS_FROM, pqHeight: PQ_HEIGHT },
+  );
+}
+/** The settings' K and H, each taken from csd-codec's (`codec`) when unset; a setting that differs from a named codec
+ *  value throws. Then the fold's own check. Exported for test/config-key-rules.test.ts. */
+export function keyRulesFrom(set: KeyRecordRules, codec: KeyRecordRules): KeyRecordRules {
+  const pick = (name: string, s: number | null, c: number | null): number | null => {
+    if (s !== null && c !== null && s !== c) throw new Error(`[config] ${name}=${s} differs from ${c}, the height the pinned csd-codec names`);
+    return s ?? c;
+  };
+  const rules = {
+    keyRecordsFrom: pick("CSD_KEY_RECORDS_FROM", set.keyRecordsFrom, codec.keyRecordsFrom),
+    pqHeight: pick("CSD_PQ_HEIGHT", set.pqHeight, codec.pqHeight),
+  };
   try { applyKeyRecords(emptyKeyRecordState(), [], rules); } catch (e) {
     throw new Error(`[config] CSD_KEY_RECORDS_FROM=${rules.keyRecordsFrom ?? ""} CSD_PQ_HEIGHT=${rules.pqHeight ?? ""}: ${(e as Error).message}`);
   }

@@ -1,6 +1,7 @@
 // One address's key records (src/keys.ts keyTopicRows, what /key/:a reads) are a seek on idx_prop_domain_proposer and
 // a primary-key lookup in txs per record, on both backends. Without the index the read walks every row of the topic.
-// 5,000 authors of one record each and 5,000 proposals of another domain.
+// 5,000 authors of one record each and 5,000 proposals of another domain. The fold of one address's records grows with
+// their number, not its square: 20,000 records of one author fold in well under the bound.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpDb } from "./_tmpdb.js";
@@ -8,7 +9,7 @@ import { tmpDb } from "./_tmpdb.js";
 process.env.CSD_INDEX_DB = tmpDb("key-plan");
 process.env.CSD_INDEX_PG_SCHEMA = "t_key_plan";
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
-const { keyTopicRows, topicSql } = await import("../src/keys.js");
+const { foldKeys, keyTopicRows, topicSql } = await import("../src/keys.js");
 await resetStoreForTests();
 test.after(async () => { await closeDb(); });
 
@@ -44,4 +45,19 @@ test("one address's key records: a seek on idx_prop_domain_proposer and on txs' 
     assert.match(plan, /Index Scan using txs_pkey on txs/, plan);
     assert.doesNotMatch(plan, /Seq Scan on (proposals|txs)/, plan);
   }
+});
+
+test("20,000 key records of one address fold in one pass: the newest binds, each listed record binds, under 5 s", () => {
+  const n = 20_000, rows = Array.from({ length: n }, (_, i) => ({
+    txid: "0x" + hex(i + 1, 64), address: ONE, domain: "csd.key", payload_hash: "0x" + hex(n + i, 64), uri: "slh-dsa-sha2-128s",
+    expires_epoch: 99, height: 2 + Math.floor(i / 1000), pos: 1 + (i % 1000),
+  }));
+  const t0 = performance.now();
+  const k = foldKeys(rows, { keyRecordsFrom: 1, pqHeight: 2 }, 1000).get(ONE)!;
+  const ms = performance.now() - t0;
+  assert.deepEqual(k.key, { commitment: "0x" + hex(2 * n - 1, 64), txid: "0x" + hex(n, 64), height: 2 + Math.floor((n - 1) / 1000) });
+  assert.equal(k.recordsTotal, n);
+  assert.equal(k.records.length, 1000);
+  assert.ok(k.records.every((r) => r.binds), "from H every record replaces the binding");
+  assert.ok(ms < 5000, `folded ${n} records in ${ms.toFixed(0)} ms`);
 });

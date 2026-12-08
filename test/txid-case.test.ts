@@ -56,3 +56,20 @@ test("a txid in upper case is stored, spent, repeated and answered in lowercase"
   const atts = await get(`/proposal/${R.txid}/attestations`) as unknown as { txid: string; proposal_id: string }[];
   assert.deepEqual(atts.map((a) => [a.txid, a.proposal_id]), [[att.txid, R.txid]], "the attestation is listed under its proposal");
 });
+
+test("/tx/:id/status, /proposal/:id and /proposal/:id/attestations take an id in upper case as the stored lowercase one", async () => {
+  const status = await get(`/tx/${upper(R.txid)}/status`);
+  assert.equal(status.block_height, 2);
+  assert.equal((await get(`/proposal/${upper(R.txid)}`)).txid, R.txid);
+  const atts = await get(`/proposal/${upper(R.txid)}/attestations`) as unknown as { proposal_id: string }[];
+  assert.deepEqual(atts.map((a) => a.proposal_id), [R.txid]);
+  assert.equal((await get(`/tx/${R.txid}/status`)).block_height, 2, "HAPPY PATH: the lowercase id");
+});
+
+test("/address/:a/reputation answers 400 for a string that is not an address, and takes one in upper case", async () => {
+  const r = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/address/0x1234/reputation`);
+  assert.equal(r.status, 400);
+  const m = await get(`/address/${upper(M)}/reputation`);
+  assert.equal(m.address, M);
+  assert.equal(m.attestations, 1, "HAPPY PATH: the attester's one attestation");
+});

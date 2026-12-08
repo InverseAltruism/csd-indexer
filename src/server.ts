@@ -206,7 +206,7 @@ export function buildApp() {
     res.json(t);
   }));
   app.get("/tx/:id/status", h(async (req, res) => {
-    const t = await q.txStatus(req.params.id!);
+    const t = await q.txStatus(req.params.id!.toLowerCase());
     if (!t) return nf(res, "unknown tx");
     const tip = t.tip_height;
     // CAIRN-IDX-ERR-3: only report confirmations when the tip is at/above the tx's height.
@@ -293,12 +293,13 @@ export function buildApp() {
     req.params.d!, Number(req.query.limit) || 100,
     req.query.from !== undefined ? Number(req.query.from) : undefined))));
   app.get("/proposal/:id", h(async (req, res) => {
+    const id = req.params.id!.toLowerCase();
     const r = await snapshot(async () => {
-      const p = await q.proposal(req.params.id!);
+      const p = await q.proposal(id);
       if (!p) return null;
       // atts is capped; report the AUTHORITATIVE count + a truncation flag so a consumer of this inline list
       // is not misled (the COMPLETE list is the keyset-paginated /proposal/:id/attestations endpoint).
-      return { p, atts: await q.attestationsFor(req.params.id!), attestation_count: await q.attestationCountFor(req.params.id!) };
+      return { p, atts: await q.attestationsFor(id), attestation_count: await q.attestationCountFor(id) };
     });
     if (!r) return nf(res, "unknown proposal");
     res.json({ ...r.p, attestation_count: r.attestation_count, attestation_count_truncated: r.attestation_count > r.atts.length, attestations: r.atts });
@@ -308,7 +309,7 @@ export function buildApp() {
   // returns < limit rows. Without a cursor it returns the first `limit` (default 5k) in (height,txid) order.
   app.get("/proposal/:id/attestations", h(async (req, res) => {
     const num = (v: unknown) => (v !== undefined && Number.isFinite(Number(v)) ? Number(v) : undefined);
-    res.json(await q.attestationsFor(req.params.id!, {
+    res.json(await q.attestationsFor(req.params.id!.toLowerCase(), {
       limit: num(req.query.limit),
       afterHeight: num(req.query.after_height),
       afterTxid: req.query.after_txid !== undefined ? String(req.query.after_txid) : undefined,
@@ -359,6 +360,7 @@ export function buildApp() {
   // Aggregates over the newest REPUTATION_WINDOW attestations; one extra row tells whether older ones exist,
   // and then `truncated` is true and `note` names the window, so the figures are not read as lifetime totals.
   app.get("/address/:a/reputation", h(async (req, res) => {
+    if (!ADDR.test(req.params.a!.toLowerCase())) return bad(res, "want /address/0x<40-hex>/reputation");
     const rows = await q.attestationsBy(req.params.a!, q.REPUTATION_WINDOW + 1);
     const truncated = rows.length > q.REPUTATION_WINDOW;
     const atts = truncated ? rows.slice(0, q.REPUTATION_WINDOW) : rows;

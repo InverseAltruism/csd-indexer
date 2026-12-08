@@ -6,7 +6,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import * as codec from "@inversealtruism/csd-codec";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
@@ -51,10 +50,6 @@ test("the rule: from the next block at H, a reward waits until COINBASE_MATURITY
   assert.equal(rewardWaits(50, H - 1, H), true, "the next block is H: a reward of 50 waits until 150");
   assert.equal(rewardWaits(11, 110, H), false, "the next block 111 can spend a reward of 11");
   assert.equal(rewardWaits(12, 110, H), true, "the next block 111 cannot spend a reward of 12");
-});
-
-test("csd-codec does not export COINBASE_MATURITY yet; once the pin does, src/queries.ts imports it instead of its copy", () => {
-  assert.equal(Object.hasOwn(codec, "COINBASE_MATURITY"), false);
 });
 
 test("HAPPY PATH: before H nothing waits; each coin carries waiting: false and the balance waiting: 0", async () => {

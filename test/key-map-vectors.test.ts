@@ -68,14 +68,21 @@ function chainFor(placed: Placed[]): Blk[] {
   return out;
 }
 
-/** The start state's bindings as records at their places, then the entries. */
+/** The start state's bindings as records at their places, its other seen records at height 1 (below every case's K),
+ *  then the entries. A seen record keeps the payload and author of the entry that holds it again, if one does. */
 function placedFor(c: Case): Placed[] {
   const template = KEY_RECORD_FOLD_CASES[0]!.entries[0]!.tx;
   const start = c.start.keys.map((k): Placed => ({
     author: k.address, height: k.height, pos: k.pos, txid: k.txid,
     tx: { ...template, app: { ...(template.app as Extract<VTx["app"], { type: "Propose" }>), payloadHash: k.commitment } },
   }));
-  return [...start, ...c.entries.map((e): Placed => ({ author: e.author, height: e.height, pos: e.pos, txid: e.txid, tx: e.tx }))];
+  const bound = new Set(c.start.keys.map((k) => k.txid));
+  const seen = c.start.seen.filter((t) => !bound.has(t)).map((txid, i): Placed => {
+    assert.ok(c.rules.keyRecordsFrom === null || c.rules.keyRecordsFrom > 1, `${c.name}: K above 1`);
+    const again = c.entries.find((e) => e.txid === txid);
+    return { author: again?.author ?? FILLER, height: 1, pos: i + 1, txid, tx: again?.tx ?? template };
+  });
+  return [...seen, ...start, ...c.entries.map((e): Placed => ({ author: e.author, height: e.height, pos: e.pos, txid: e.txid, tx: e.tx }))];
 }
 
 for (const c of KEY_RECORD_FOLD_CASES) {

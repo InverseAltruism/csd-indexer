@@ -56,3 +56,14 @@ test("a /tip that hangs times out at CSD_RPC_TIMEOUT when that is under the prob
   assert.ok(elapsed >= 300 && elapsed < 3000, `aborted near the 400 ms setting, not at 5 s (elapsed ${elapsed} ms)`);
   assert.equal((await rpc.tip()).height, 5, "HAPPY PATH: an answering /tip");
 });
+
+test("the backend probe's /tip times out at CSD_RPC_TIMEOUT when that is under 5 s", async () => {
+  stallTip = true;
+  const started = Date.now();
+  let r: Awaited<ReturnType<typeof rpc.selectBackend>>;
+  try { r = await rpc.selectBackend(); } finally { stallTip = false; }
+  const elapsed = Date.now() - started;
+  assert.equal(r.height, 0, "no backend answered");
+  assert.ok(elapsed >= 300 && elapsed < 3000, `the probe gave up near the 400 ms setting, not at 5 s (elapsed ${elapsed} ms)`);
+  assert.equal((await rpc.selectBackend()).height, 5, "HAPPY PATH: an answering backend is probed");
+});
