@@ -1,6 +1,6 @@
 # Explorer page: what it shows and how
 
-Status: current, 2026-11-17. Moved from the `public/explorer.html` entry and the proxy notes of `AGENTS.md` on
+Status: current, 2026-12-08 (public keys and bindings, section 10). Moved from the `public/explorer.html` entry and the proxy notes of `AGENTS.md` on
 2026-11-17; the statements are as they stood there, split into sections. `AGENTS.md` keeps the rules for changing the
 page; this file keeps the page's behaviour. Change it with the page.
 
@@ -152,3 +152,25 @@ The layout follows the approved design preview's explorer.
 - The hashrate tile and chart are `/analytics/miners?window=1d` and `/analytics/series?window=1d`, labelled with the
   window's real span by the chart module's `hashrateWindowText` (standalone, without the module, the label names no
   window and the tile's title names the block range).
+
+## 10. Public keys and bindings
+
+Where the coins sit by whether their address has shown its public key, and each address's binding, read from the
+indexer's own `/exposure` and `/key/:a`.
+
+- The home has a Public keys panel right after the CSD section (`keysPanel`), from `/exposure`: the coins at addresses
+  that have spent (their public key is on chain), at addresses that never spent, and at bound addresses, each with its
+  count of addresses, at the census's block. Its note says that an address shows its public key when it spends a
+  coin and that a bound address has a key record the fork honours; with `key_records_from` (K) null it adds that no
+  key record counts yet, and with K set from which block records count.
+- An address page has two more rows (`keyRows`). "public key": "Shown" when `chain_stats.spent` is above 0, else "Not
+  shown". The census counts an address as shown when any of its outputs is spent, so the two differ only for an
+  address whose only spent outputs held 0 base units; `/address/:a` serves no count of spent outputs. "binding", from
+  `/key/:a`: "Bound" with the key commitment (copyable), the record's transaction and its block; with K set and no
+  binding, "Not bound" and how many key records the address has, none of which counts (each is below K); with K null,
+  "Not bound", that no key record counts yet, and how many the indexer lists.
+- A failed read of either route, a 404 included (the front door's proxy answers 404 for a route it does not pass on),
+  is the failed state of section 6: the panel or the row says it could not check, never a zero or "Not bound". So does
+  an address with `records_unreadable` above 0 and no binding, since the record the indexer could not read may be the
+  one that binds.
+- `test/explorer-browser.test.ts` drives each of these states.

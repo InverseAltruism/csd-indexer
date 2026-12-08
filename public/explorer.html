@@ -1054,6 +1054,39 @@ const soft=(p)=>j(p).catch(()=>FAILED);
 const known=(x)=>x===FAILED?null:x;
 /** A table's one row for a read that failed: what could not be checked, and Try again. */
 const unreadRow=(what,cols)=>`<tr><td colspan="${cols}" class="empty">Could not check ${what} right now. ${AGAIN}</td></tr>`;
+// ── public keys: an address shows its public key on chain when it spends a coin; a binding is a key record that counts.
+// Records count from K, the indexer's key_records_from, which is null until the fork's release names it. ──
+const isObj=(x)=>!!x&&typeof x==='object';
+const plural=(n,one,many)=>`${fmtInt(n)} ${Number(n)===1?one:many}`;
+/** The home's census of /exposure (or FAILED): coins at addresses that have spent, that never spent, and that are bound. */
+function keysPanel(e){
+  const ok=e!==FAILED&&isObj(e)&&[e.key_shown,e.key_not_shown,e.bound].every(isObj);
+  const head=`<h2>Public keys${ok?` <span class="h-side">at block ${fmtInt(e.height)}</span>`:''}</h2>`;
+  if(!ok) return `<div class="panel" id="keys-panel">${head}${unreadLine('where the coins sit')}</div>`;
+  const fact=(dt,h,what)=>`<div><dt>${dt}</dt><dd>${fmtCSD(h.value)}</dd><div class="dim">in ${plural(h.addresses,'address','addresses')} ${what}</div></div>`;
+  const from=e.key_records_from==null?"No key record counts yet: bindings count from a height the fork's release names."
+    :`Key records count from block ${fmtInt(e.key_records_from)}.`;
+  return `<div class="panel" id="keys-panel">${head}<dl class="facts">${fact('Key shown',e.key_shown,'that have spent')}${fact('Key not shown',e.key_not_shown,'that never spent')}${fact('Bound',e.bound,'with a binding')}</dl>
+    <div class="muted">An address shows its public key on chain when it spends a coin. A bound address has a key record the fork honours. ${from}</div></div>`;
+}
+/** An address page's two key rows: whether it has spent (chain_stats.spent), and its binding from /key/:a (or FAILED). */
+function keyRows(stats,k){
+  let spent=null;
+  try{ spent=BigInt(stats.spent??0)>0n; }catch{ /* not an integer: the row shows a dash */ }
+  const shown=spent==null?'-':spent?'Shown <span class="dim">· this address has spent a coin</span>':'Not shown <span class="dim">· this address has never spent</span>';
+  let bind;
+  if(k===FAILED||!isObj(k)||!Array.isArray(k.records)) bind=unreadLine("this address's binding");
+  else if(isObj(k.key)) bind=`Bound <span class="dim">· key commitment</span> <span class="mono">${hashHtml(k.key.commitment,10)}</span>${copyBtn(k.key.commitment,'key commitment')}
+    <span class="dim">· set by</span> ${txidLink(k.key.txid)} <span class="dim">in block</span> ${link('/block/'+k.key.height,fmtInt(k.key.height))}`;
+  // a key record the indexer could not read may be the one that binds: no verdict
+  else if(Number(k.records_unreadable)>0) bind=unreadLine("this address's key records");
+  else{
+    const n=Number(k.records_total)||0, recs=plural(n,'key record','key records');
+    bind=k.key_records_from==null?`Not bound <span class="dim">· no key record counts yet${n?`; ${recs} listed`:''}</span>`
+      :`Not bound${n?` <span class="dim">· ${recs}, none counts</span>`:''}`;
+  }
+  return `<div>public key</div><div class="v" id="keyshown">${shown}</div><div>binding</div><div class="v" id="keybind">${bind}</div>`;
+}
 /** The home's CairnX activity: a ledger as the preview's latest transactions (the family label, the record in words, the
  *  transaction), with All, Names and DEX and a View all to the domain's ledger, its verdicts in the view's `book`.
  *  refresh(tip) reads it again: a record not shown before enters with the new block's row-in. */
@@ -1113,10 +1146,10 @@ async function home(v){
   const health=await j('/health');
   // each panel shows its own failed read; the figures without their read show a dash. An indexer without
   // /analytics/series (its 404) has no series; any other failure of it is a failed read.
-  const [domains,supplyR,minersR,rich,cxprops,seriesR]=await Promise.all([
+  const [domains,supplyR,minersR,rich,cxprops,seriesR,exposureR]=await Promise.all([
     soft('/domains'), soft('/analytics/supply'), soft('/analytics/miners?window=1d'), soft('/analytics/richlist?limit=8'),
     soft('/domain/'+encodeURIComponent('cairnx:v1')+'/proposals'),
-    j('/analytics/series?window=1d&points=56').catch((e)=>isMiss(e)?null:FAILED)]);
+    j('/analytics/series?window=1d&points=56').catch((e)=>isMiss(e)?null:FAILED), soft('/exposure')]);
   const supply=known(supplyR), miners=known(minersR), series=known(seriesR);
   const book=verdictBook();
   await Promise.all([warmCx(), cxprops===FAILED?null:book.read((cxprops||[]).map((p)=>p.txid))]);
@@ -1163,6 +1196,7 @@ async function home(v){
     <div id="emchart" class="xchart" hidden></div></div>`);
   v.appendChild(csdPanel);
   marketPanel($('#csd-mkt',csdPanel));
+  v.appendChild(el(keysPanel(exposureR)));
   // the schedule by year: a block height's date is projected from the newest block at the 120 s target
   (()=>{ const tip=recent[0]&&recent[0].time?recent[0]:{height:health.indexed_height||0,time:Math.floor(Date.now()/1000)};
     const at=(h)=>tip.time+(h-tip.height)*120, y0=new Date(at(0)*1000).getUTCFullYear(), y1=new Date(at(8*HALVE)*1000).getUTCFullYear();
@@ -1489,7 +1523,7 @@ async function txPage(v,id){
 
 async function addrPage(v,a){
   await warmCx();
-  const [info,txs]=await Promise.all([j('/address/'+a),j('/address/'+a+'/txs')]);
+  const [info,txs,keys]=await Promise.all([j('/address/'+a),j('/address/'+a+'/txs'),soft('/key/'+a)]);
   const s=info.chain_stats;
   v.innerHTML='';
   const lbl=labelOf(a);
@@ -1500,6 +1534,7 @@ async function addrPage(v,a){
     <div>spent</div><div class="v">${fmtCSD(s.spent)}</div>
     <div>tx count</div><div class="v">${fmtInt(s.tx_count)}</div>
     <div>UTXOs</div><div class="v">${s.utxo_count!=null?fmtInt(s.utxo_count):'-'}</div>
+    ${keyRows(s,keys)}
   </div><div class="kv" id="cxpanel" hidden></div></div>`));
 
   // ── CairnX holdings (token balances + .csd names), cairn front door only ──

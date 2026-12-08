@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.21
+
+Operator: the explorer page only; no `src/` change, nothing to migrate. `public/explorer.html` is read per request, so
+it is live at the pull. Through the front door the two new reads need cairn's `/explorer/api` proxy to pass on `/key/`
+and `/exposure`; until it does, both say they could not check.
+Rollback is a checkout of the release before.
+
+- The home shows the census of `/exposure` in a Public keys panel after the CSD section: the coins at addresses that
+  have spent, that never spent and that are bound, with their address counts, and whether key records count yet.
+- An address page says whether the address has shown its public key (it has spent a coin) and its binding from
+  `/key/:a`: bound, with the commitment, the record's transaction and block; not bound; or, while K is unset, that no
+  key record counts yet and how many the indexer lists. A failed read says it could not check.
+
 ## 0.3.20
 
 Operator: nothing to migrate, no new table, index or column. With `CSD_KEY_RECORDS_FROM` unset no key record binds,

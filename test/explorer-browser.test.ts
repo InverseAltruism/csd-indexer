@@ -79,6 +79,9 @@ const INDEXER: Record<string, unknown> = {
   "/analytics/richlist": { ok: true, height: TIP, holders: [{ rank: 1, addr: MINER, balance: "375062706850941", utxos: 9, pct_of_emitted: 61.5 }] },
   "/analytics/series": SERIES,
   "/domain/cairnx:v1/proposals": [],
+  // the census with K unset, as the live indexer serves it before the fork's release names K
+  "/exposure": { height: TIP, key_records_from: null, pq_height: null, key_shown: { addresses: 1234, value: "500000000000000" },
+    key_not_shown: { addresses: 56, value: "109000000000000" }, bound: { addresses: 0, value: 0 }, records_unreadable: 0 },
 };
 const VWAP = 0.0594, EMITTED = 6_090_050, MAX = 105_119_999.884368;
 // the last price the market body carries; a test moves it to see a figure change
@@ -166,7 +169,14 @@ const NAMES: Record<string, unknown> = {
   twin: { ok: true, name: "twin", owner: MINER, addr: MINER, height: TIP - 30, effectiveHeight: TIP - 30, lease: {}, offer: { give: { name: "twin" }, want: { ticker: "QTOK", amount: "12345" } } },
   solo: { ok: true, name: "solo", owner: MINER, addr: MINER, height: TIP - 31, effectiveHeight: TIP - 31, lease: {}, offer: null },
 };
+// /key/:a in the indexer's shape: K unset and no key record unless KEYS names the address (with its chain_stats.spent)
+const keyBody = (a: string, o: Record<string, unknown> = {}) => ({ ok: true, address: a, tip: bhash(TIP), tip_height: TIP, key_records_from: null,
+  pq_height: null, key: null, records: [], records_total: 0, records_cut: false, records_unreadable: 0, ...o });
+const KEYS: Record<string, { spent: number | string; key: Record<string, unknown> }> = {};
 function ADDRESS(k: string, _q: URLSearchParams): unknown {
+  if (k.startsWith("/key/")) return keyBody(k.slice(5), KEYS[k.slice(5)]?.key);
+  const ka = /^\/address\/(0x[0-9a-f]{40})(\/txs)?$/.exec(k);
+  if (ka && KEYS[ka[1]!]) return ka[2] ? [] : { address: ka[1], chain_stats: { balance: 0, funded: KEYS[ka[1]!]!.spent, spent: KEYS[ka[1]!]!.spent, tx_count: 1, utxo_count: 0 } };
   if (k === `/address/${BUYER}`) return { address: BUYER, chain_stats: { balance: 0, funded: 0, spent: 0, tx_count: ATT_BY_ID.size } };
   if (k === `/address/${BUYER}/txs`) return Object.values(ATTESTS).map(attTx);
   if (k.startsWith("/tx/") && ATT_BY_ID.has(k.slice(4))) return attTx(ATT_BY_ID.get(k.slice(4))!);
@@ -220,7 +230,7 @@ const server = createServer(async (req, res) => {
     return void req.on("close", () => res.end());
   }
   const api = p.startsWith("/explorer/api/") ? p.slice(13) : null;
-  if (api !== null || ["/health", "/domains", "/blocks/recent"].includes(p) || p.startsWith("/analytics/") || p.startsWith("/domain/") || p.startsWith("/proposal/")) {
+  if (api !== null || ["/health", "/domains", "/blocks/recent", "/exposure"].includes(p) || p.startsWith("/analytics/") || p.startsWith("/key/") || p.startsWith("/domain/") || p.startsWith("/proposal/")) {
     const k = api ?? p;
     if ([S.fail].flat().some((f) => f && k.startsWith(f))) return S.failCode === 429
       ? json(res, 429, { ok: false, error: "rate limit exceeded" }, { "retry-after": "60" }) : json(res, S.failCode, { error: "internal" });
@@ -1134,6 +1144,114 @@ test("address page: the UTXO count is chain_stats.utxo_count, with no /utxo read
       assert.deepEqual(v.errors, []);
     } finally { await v.close(); }
   }
+});
+
+// An address's public key and binding: "shown" once it has spent a coin (chain_stats.spent), and the binding
+// from /key/:a. Bound names the commitment, the record's txid and its block; with K set and only records below it, not
+// bound and how many records count for nothing; with K unset, no record counts yet and how many are listed. A /key read
+// that fails, a 404 included (the front door's proxy before it passes the route on), or a record the indexer could not
+// read, says it could not check: never "Not bound".
+const KADDR = (n: number) => "0x" + n.toString(16).padStart(2, "0").repeat(20);
+const KREC = (n: number, height: number, binds: boolean) => ({ commitment: "0x" + "c" + n.toString(16) + "ab".repeat(31), txid: "0x" + "e" + n.toString(16) + "cd".repeat(31), height, pos: 1, binds });
+const KAT = TIP - 500;
+const BOUND = KREC(1, TIP - 20, true);
+Object.assign(KEYS, {
+  [KADDR(0xb1)]: { spent: "250000000", key: { key_records_from: KAT, key: { commitment: BOUND.commitment, txid: BOUND.txid, height: BOUND.height }, records: [BOUND], records_total: 1 } },
+  [KADDR(0xb2)]: { spent: 1, key: { key_records_from: KAT, records: [KREC(2, KAT - 5, false)], records_total: 1 } },
+  [KADDR(0xb3)]: { spent: 0, key: { records: [KREC(3, TIP - 40, false), KREC(4, TIP - 30, false)], records_total: 2 } },
+  [KADDR(0xb4)]: { spent: "7", key: {} },
+  [KADDR(0xb5)]: { spent: "7", key: { key_records_from: KAT, records_unreadable: 1 } },
+});
+const keyRowsOf = (page: any) => page.evaluate(() => ({ shown: document.querySelector("#keyshown")?.textContent ?? null,
+  bind: document.querySelector("#keybind")?.textContent.replace(/\s+/g, " ").trim() ?? null,
+  links: [...document.querySelectorAll("#keybind a")].map((a: any) => a.getAttribute("href")), copy: document.querySelector("#keybind button.copy")?.getAttribute("data-copy") ?? null }));
+test("address page: the public key shown once the address has spent; its binding from /key: bound, not bound below K, no record counting while K is unset", { skip: why || false }, async () => {
+  Object.assign(S, { market: "off", series: true, shell: true, fail: "", failCode: 500 });
+  const want: [string, string, RegExp][] = [
+    [KADDR(0xb1), "Shown · this address has spent a coin", new RegExp(`^Bound · key commitment 0xc1abab.*· set by 0xe1cdcd.* in block ${(TIP - 20).toLocaleString("en-US")}$`)],
+    [KADDR(0xb2), "Shown · this address has spent a coin", /^Not bound · 1 key record, none counts$/],
+    [KADDR(0xb3), "Not shown · this address has never spent", /^Not bound · no key record counts yet; 2 key records listed$/],
+    [KADDR(0xb4), "Shown · this address has spent a coin", /^Not bound · no key record counts yet$/],
+  ];
+  for (const [a, shown, bind] of want) {
+    const v = await open(`/explorer#/address/${a}`, 1280, () => !!document.querySelector("#keybind"));
+    try {
+      const got = await keyRowsOf(v.page);
+      assert.equal(got.shown, shown, a);
+      assert.match(String(got.bind), bind, a);
+      if (a === KADDR(0xb1)) {
+        assert.deepEqual(got.links, [`#/tx/${BOUND.txid}`, `#/block/${BOUND.height}`], "the record's transaction and block are links");
+        assert.equal(got.copy, BOUND.commitment, "the commitment copies whole");
+      }
+      assert.deepEqual(v.errors, []);
+      assert.deepEqual(v.failed, []);
+      assert.ok(REQS.includes(`/explorer/api/key/${a}`), "the binding is read through the front door's proxy");
+    } finally { await v.close(); }
+  }
+});
+for (const [what, code, a] of [["a 500", 500, KADDR(0xb4)], ["a 404", 404, KADDR(0xb4)], ["a record it could not read", 0, KADDR(0xb5)]] as const) {
+  test(`address page: /key answering ${what} says it could not check, never "Not bound"; the rest of the page shows`, { skip: why || false }, async () => {
+    Object.assign(S, { market: "off", series: true, shell: true, fail: code ? "/key/" : "", failCode: code || 500 });
+    try {
+      const v = await open(`/explorer#/address/${a}`, 1280, () => !!document.querySelector("#keybind"));
+      try {
+        const got = await keyRowsOf(v.page);
+        assert.match(String(got.bind), code ? /^Could not check this address's binding right now\. Try again$/ : /^Could not check this address's key records right now\. Try again$/);
+        assert.doesNotMatch(String(got.bind), /Not bound|Bound/);
+        assert.equal(got.shown, "Shown · this address has spent a coin", "the public key row stands on /address alone");
+        assert.deepEqual(v.errors, []);
+      } finally { await v.close(); }
+    } finally { Object.assign(S, { fail: "", failCode: 500 }); }
+  });
+}
+
+// The census of /exposure as its own panel after the CSD section: coins at addresses that have spent, that
+// never spent and that are bound, each with its count of addresses; with K unset the note says no record counts yet,
+// with K set from which block; a failed read says it could not check, never a zero.
+const keysPanelOf = (page: any) => page.evaluate(() => {
+  const p = document.querySelector("#keys-panel"), prev = p?.previousElementSibling;
+  return { h: p?.querySelector("h2")?.textContent ?? null, facts: [...(p?.querySelectorAll(".facts > div") ?? [])].map((d: any) => [...d.children].map((c: any) => c.textContent).join(" ")),
+    note: p?.querySelector(".muted")?.textContent.replace(/\s+/g, " ").trim() ?? null, afterCsd: !!prev?.querySelector("#emchart") };
+});
+test("home, through the front door and standalone: the public-key census after the CSD section; K unset says no record counts yet, K set names its block; a failed /exposure read could not check", { skip: why || false }, async () => {
+  Object.assign(S, { market: "off", series: true, shell: true, fail: "", failCode: 500 });
+  const base = INDEXER["/exposure"] as Record<string, unknown>;
+  try {
+    let v = await open("/explorer", 1280, () => !!document.querySelector("#keys-panel"));
+    try {
+      const got = await keysPanelOf(v.page);
+      assert.equal(got.h, `Public keys at block ${TIP.toLocaleString("en-US")}`);
+      assert.deepEqual(got.facts, ["Key shown 5,000,000 CSD in 1,234 addresses that have spent", "Key not shown 1,090,000 CSD in 56 addresses that never spent",
+        "Bound 0 CSD in 0 addresses with a binding"]);
+      assert.match(String(got.note), /when it spends a coin\. .*No key record counts yet: bindings count from a height the fork's release names\.$/);
+      assert.equal(got.afterCsd, true, "right after the CSD section");
+      assert.deepEqual(v.failed, [OFF], "no read failed but the market's, which is off");
+      assert.deepEqual(v.errors, []);
+    } finally { await v.close(); }
+    // standalone, a direct hit on the indexer: the same panel from its own /exposure
+    v = await open("/", 1280, () => !!document.querySelector("#keys-panel .facts"));
+    try {
+      assert.equal((await keysPanelOf(v.page)).facts.length, 3);
+      assert.ok(REQS.includes("/exposure"), "read from the indexer itself");
+      assert.deepEqual(v.errors, []);
+    } finally { await v.close(); }
+    INDEXER["/exposure"] = { ...base, key_records_from: KAT, bound: { addresses: 1, value: "100000000" } };
+    v = await open("/explorer", 1280, () => !!document.querySelector("#keys-panel"));
+    try {
+      const got = await keysPanelOf(v.page);
+      assert.equal(got.facts[2], "Bound 1 CSD in 1 address with a binding");
+      assert.match(String(got.note), new RegExp(`Key records count from block ${KAT.toLocaleString("en-US")}\\.$`));
+    } finally { await v.close(); }
+    S.fail = "/exposure";
+    v = await open("/explorer", 1280, () => !!document.querySelector("#keys-panel .ex-unread"));
+    try {
+      const got = await keysPanelOf(v.page);
+      assert.equal(got.h, "Public keys");
+      assert.deepEqual(got.facts, [], "no figure from a failed read");
+      assert.equal(got.note, "Could not check where the coins sit right now. Try again");
+      assert.deepEqual(v.errors, []);
+    } finally { await v.close(); }
+  } finally { INDEXER["/exposure"] = base; S.fail = ""; }
 });
 
 // The indexer's state, read from /health: live, the latest-blocks heading says so and the search has its row to itself;
