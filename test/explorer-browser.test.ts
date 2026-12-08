@@ -1168,8 +1168,8 @@ Object.assign(KEYS, {
 const HAD = [KREC(7, TIP - 300, true), KREC(8, TIP - 200, false), KREC(9, TIP - 100, true), KREC(10, TIP - 10, true)];
 const NOW_KEY = { commitment: HAD[3]!.commitment, txid: HAD[3]!.txid, height: HAD[3]!.height };
 Object.assign(KEYS, {
-  [KADDR(0xb7)]: { spent: "7", key: { key_records_from: KAT, pq_height: TIP - 250, key: NOW_KEY, records: HAD, records_total: 4 } },
-  [KADDR(0xb8)]: { spent: "7", key: { key_records_from: KAT, pq_height: TIP - 250, key: NOW_KEY, records: HAD, records_total: 1500, records_cut: true } },
+  [KADDR(0xb7)]: { spent: "7", key: { key_records_from: KAT, pq_height: TIP - 150, key: NOW_KEY, records: HAD, records_total: 4 } },
+  [KADDR(0xb8)]: { spent: "7", key: { key_records_from: KAT, pq_height: TIP - 150, key: NOW_KEY, records: HAD, records_total: 1500, records_cut: true } },
 });
 const keyRowsOf = (page: any) => page.evaluate(() => ({ shown: document.querySelector("#keyshown")?.textContent.replace(/\s+/g, " ") ?? null,
   bind: document.querySelector("#keybind")?.textContent.replace(/\s+/g, " ").trim() ?? null,
@@ -1179,7 +1179,7 @@ test("address page: the public key shown once the address has spent; its binding
   const want: [string, string, RegExp][] = [
     [KADDR(0xb1), "Shown · this address has spent a coin", new RegExp(`^Bound · key commitment 0xc1abab.*· set by 0xe1cdcd.* in block ${(TIP - 20).toLocaleString("en-US")}$`)],
     [KADDR(0xb2), "Shown · this address has spent a coin", new RegExp(`^Not bound · 1 key record, made before block ${KAT.toLocaleString("en-US")}, so none counts$`)],
-    [KADDR(0xb3), "Not shown · this address has never spent", /^Not bound · 2 key records, made before key records count, so none ever will$/],
+    [KADDR(0xb3), "Not shown · this address has never spent", /^Not bound · 2 key records, none counts yet; a record made before key records count never will$/],
     [KADDR(0xb4), "Shown · this address has spent a coin", /^Not bound · no key record counts yet$/],
   ];
   for (const [a, shown, bind] of want) {
@@ -1228,7 +1228,7 @@ test("address page: the keys an address had before its current one, newest first
       assert.deepEqual(got.copies, [HAD[2]!.commitment, HAD[0]!.commitment], "newest first");
       assert.deepEqual(got.links, [`#/tx/${HAD[2]!.txid}`, `#/block/${HAD[2]!.height}`, `#/tx/${HAD[0]!.txid}`, `#/block/${HAD[0]!.height}`]);
       assert.match(got.lines[0]!, new RegExp(`^0xc9abab.* · set by 0xe9cdcd.* in block ${HAD[2]!.height.toLocaleString("en-US")}$`));
-      assert.equal(got.cut, a === KADDR(0xb8) ? "This indexer lists the first 4 of 1,500 key records, so later keys are not shown." : null);
+      assert.equal(got.cut, a === KADDR(0xb8) ? "This indexer lists the first 4 of 1,500 key records; keys set after those are not shown." : null);
       assert.deepEqual(v.errors, []);
     } finally { await v.close(); }
   }
@@ -1277,7 +1277,7 @@ test("home, through the front door and standalone: the public-key census after t
       const got = await keysPanelOf(v.page);
       assert.equal(got.h, `Public keys at block ${TIP.toLocaleString("en-US")}`);
       assert.deepEqual(got.facts, ["Key shown 5,000,000 CSD in 1,234 addresses that have spent", "Key not shown 1,090,000 CSD in 56 addresses that never spent",
-        "Bound 0 CSD in 0 addresses with a binding, all of which have spent"]);
+        "Bound 0 CSD in 0 addresses with a binding"]);
       assert.match(String(got.note), /when it spends a coin\. The coins of bound addresses are part of Key shown, and Bound counts every bound address, also one that holds nothing\. From the fork height, a planned upgrade of the chain to post-quantum signatures, only its bound key can spend from a bound address\. No key record counts yet: records count only from a height a later release will name\.$/);
       assert.equal(got.afterCsd, true, "right after the CSD section");
       assert.deepEqual(v.failed, [OFF], "no read failed but the market's, which is off");
@@ -1294,7 +1294,7 @@ test("home, through the front door and standalone: the public-key census after t
     v = await open("/explorer", 1280, () => !!document.querySelector("#keys-panel"));
     try {
       const got = await keysPanelOf(v.page);
-      assert.equal(got.facts[2], "Bound 1 CSD in 1 address with a binding, all of which have spent");
+      assert.equal(got.facts[2], "Bound 1 CSD in 1 address with a binding");
       assert.match(String(got.note), new RegExp(`Key records count from block ${KAT.toLocaleString("en-US")}\\.$`));
     } finally { await v.close(); }
     // records the fold could not read: the figures stand, and the note says how many they leave out

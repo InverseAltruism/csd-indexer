@@ -1070,7 +1070,7 @@ function keysPanel(e){
     :`Key records count from block ${fmtInt(e.key_records_from)}.`;
   const bad=Number(e.records_unreadable)||0;
   const unread=bad>0?` ${plural(bad,'key record','key records')} could not be read and ${bad===1?'is':'are'} left out of these figures.`:'';
-  return `<div class="panel" id="keys-panel">${head}<dl class="facts">${fact('Key shown',e.key_shown,'that have spent')}${fact('Key not shown',e.key_not_shown,'that never spent')}${fact('Bound',e.bound,'with a binding, all of which have spent')}</dl>
+  return `<div class="panel" id="keys-panel">${head}<dl class="facts">${fact('Key shown',e.key_shown,'that have spent')}${fact('Key not shown',e.key_not_shown,'that never spent')}${fact('Bound',e.bound,'with a binding')}</dl>
     <div class="muted">An address shows its public key on chain when it spends a coin. The coins of bound addresses are part of Key shown, and Bound counts every bound address, also one that holds nothing. From the fork height, a planned upgrade of the chain to post-quantum signatures, only its bound key can spend from a bound address. ${from}${unread}</div></div>`;
 }
 // A separator that stays with the words after it when the row wraps.
@@ -1088,7 +1088,7 @@ function keyRows(stats,k){
   else if(isObj(k.key)){
     bind=`Bound ${SEP}key commitment</span> ${bindingLine(k.key)}`;
     const had=k.records.filter((r)=>isObj(r)&&r.binds===true&&r.txid!==k.key.txid).reverse();
-    const cut=k.records_cut===true?`<div class="dim">This indexer lists the first ${fmtInt(k.records.length)} of ${plural(k.records_total,'key record','key records')}, so later keys are not shown.</div>`:'';
+    const cut=k.records_cut===true?`<div class="dim">This indexer lists the first ${fmtInt(k.records.length)} of ${plural(k.records_total,'key record','key records')}; keys set after those are not shown.</div>`:'';
     if(had.length||cut) earlier=`<div>earlier keys</div><div class="v" id="keyhad">${had.map((r)=>`<div>${bindingLine(r)}</div>`).join('')}${cut}</div>`;
   }
   // a key record the indexer could not read may be the one that binds: no verdict
@@ -1096,7 +1096,7 @@ function keyRows(stats,k){
   else{
     const n=Number(k.records_total)||0, recs=plural(n,'key record','key records');
     bind=k.key_records_from==null
-      ?`Not bound ${SEP}${n?`${recs}, made before key records count, so none ever will`:'no key record counts yet'}</span>`
+      ?`Not bound ${SEP}${n?`${recs}, none counts yet; a record made before key records count never will`:'no key record counts yet'}</span>`
       :`Not bound${n?` ${SEP}${recs}, made before block ${fmtInt(k.key_records_from)}, so none counts</span>`:''}`;
   }
   return `<div>public key</div><div class="v" id="keyshown">${shown}</div><div>binding</div><div class="v" id="keybind">${bind}</div>${earlier}`;

@@ -172,11 +172,11 @@ indexer's own `/exposure` and `/key/:a`.
   address whose only spent outputs held 0 base units; `/address/:a` serves no count of spent outputs. "binding", from
   `/key/:a`: "Bound" with the key commitment (copyable), the record's transaction and its block; with K set and no
   binding, "Not bound", how many key records the address has and that they were made before block K, so none counts;
-  with K null, "Not bound" and either that no key record counts yet or, with records, that they were made before key
-  records count, so none ever will (a record below K never binds). "earlier keys", shown when the address had a key
+  with K null (the indexer has not been told K), "Not bound" and either that no key record counts yet or, with records,
+  that none counts yet and that a record made before key records count never will (a record below K never binds). "earlier keys", shown when the address had a key
   before its current one: each record that bound other than the current binding, newest first, with its commitment,
-  transaction and block; when the route cut its list (`records_cut`, past 1,000 records) the row says that later keys
-  are not shown. A "·" separator is joined to the word after it, so a wrapped row never ends in one.
+  transaction and block; when the route cut its list (`records_cut`, past 1,000 records) the row says that keys set
+  after those records are not shown. A "·" separator is joined to the word after it, so a wrapped row never ends in one.
 - A failed read of either route, a 404 included (the front door's proxy answers 404 for a route it does not pass on),
   or a 200 of another shape (a census without its three figures, a `/key` answer without `records`) is the failed
   state of section 6: the panel or the row says it could not check, never a zero or "Not bound". So does an address
