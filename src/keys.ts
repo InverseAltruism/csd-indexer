@@ -105,12 +105,24 @@ export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, re
     }
   }
   for (const [address, run] of runs) {
-    const state = applyKeyRecords(emptyKeyRecordState(), run.entries, rules, (e) => {
-      const view = run.views.get(e);
-      if (view) view.binds = true;
-    });
+    const keys = out.get(address)!;
+    let state: ReturnType<typeof emptyKeyRecordState>;
+    try {
+      state = applyKeyRecords(emptyKeyRecordState(), run.entries, rules, (e) => {
+        const view = run.views.get(e);
+        if (view) view.binds = true;
+      });
+    } catch {
+      // Rows out of chain order (an unsorted call or a damaged table) refuse the address's fold as a whole: its records
+      // are counted unreadable and its key is unknown, as a row refused alone is.
+      keys.unreadable += run.entries.length;
+      keys.recordsTotal = 0;
+      keys.records = [];
+      keys.key = null;
+      continue;
+    }
     const b = state.keys.get(address);
-    out.get(address)!.key = b ? { commitment: b.commitment, txid: b.txid, height: b.height } : null;
+    keys.key = b ? { commitment: b.commitment, txid: b.txid, height: b.height } : null;
   }
   return out;
 }

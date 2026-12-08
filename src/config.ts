@@ -109,8 +109,9 @@ export const CFG = {
   maxSubKeys: num("CSD_INDEX_MAX_SUB", 1000),
   maxStreamBuffer: num("CSD_INDEX_MAX_SSE_BUFFER", 4 * 1024 * 1024),
   // K and H of the key map (src/keys.ts): CSD_KEY_RECORDS_FROM, the height key records count from, and CSD_PQ_HEIGHT,
-  // the fork height, each null while unset or empty; with K null no record counts. Unlike the knobs above, a value that
-  // is not a height, or a pair no node build can have, stops the start: a typo read as "unset" would bind nobody.
+  // the fork height, each csd-codec's KEY_RECORDS_FROM or PQ_HEIGHT while unset or empty; with K null no record counts.
+  // Unlike the knobs above, a value that is not a height, a setting that differs from a height the codec names, or a
+  // pair no node build can have, stops the start: a typo read as "unset" would bind nobody.
   keyRules: keyRules(),
   // Seconds between two runs of the comparison with the node's /key (src/keycheck.ts), in the `run` loop.
   keyCheckSecs: num("CSD_KEY_CHECK_SECS", 600),

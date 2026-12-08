@@ -13,7 +13,8 @@ Rollback is a checkout of the release before; it reads nothing this version writ
   fold is given each row's txid, since the index keeps a record's payload and not its bytes.
 - `/key/:a`, `/exposure` and the key check fold each address's records in one call, so the cost grows with an
   address's record count, not its square: 10,000 records of one address took about 12 s and now take well under a
-  second. Their answers are unchanged.
+  second. Their answers are unchanged. Rows of one address out of chain order (an unsorted call or a damaged table)
+  refuse its fold as a whole: its records are counted in `records_unreadable` and its key is unknown, never a 500.
 - `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`, when unset, take csd-codec's `KEY_RECORDS_FROM` and `PQ_HEIGHT` (both
   null in 0.1.22, so nothing changes); a setting that differs from a height the codec names stops the start.
 - The backend probe of `/tip` that picks the active node waits `CSD_RPC_TIMEOUT` when that is under 5 s, as the

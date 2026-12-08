@@ -372,8 +372,8 @@ record count; `test/key-plan.test.ts` folds 20,000 records of one address under 
 parsed and checked against the fold's own rule check at start; a value that is not a height, a setting that differs
 from a height the codec names, or a pair no node build can have stops the start). Nothing is stored apart from the rows,
 so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives, and no migration exists.
-The fold is applied per author, one record at a time, which equals one fold over every row because the rule reads and
-writes only the author's entry; a record `binds` when its step changed the author's binding, and the commitments an
+Folding each author's rows apart equals one fold over every row, because the rule reads and writes only the author's
+entry; a record `binds` when the fold reports through `onBind` that it set the author's binding, and the commitments an
 address has had are its records that bind. The fold takes a transaction and reads only its payload and its txid; the
 index holds no transaction bytes, so the fold gets a transaction built from the payload alone and a binding's txid is
 the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases through `rpc.blockByHeight`,

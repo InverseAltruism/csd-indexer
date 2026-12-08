@@ -164,7 +164,7 @@ test("a key record held at a second place counts at its first: below K first, at
 // The fold is given the payload the index keeps and each row's txid. A record held at two places binds nothing at the
 // second; after a reorganization that drops its first place the record's first place is in the new branch, and it binds
 // there; after one that drops that block too it binds nothing and is not listed.
-test("first places through reorganizations: a record held twice, then first held at K, then gone", async () => {
+test("first places through reorganizations: a record held twice, then first held above K, then gone", async () => {
   await resetStoreForTests();
   const M = "0x" + "0d".repeat(20);
   const coin = (t: string, to = M): Tx => ({ txid: id(`km-rb-cb-${t}`), inputs: [], outputs: [{ script_pubkey: to, value: 50 }] });
@@ -186,7 +186,7 @@ test("first places through reorganizations: a record held twice, then first held
   assert.deepEqual(held.records.map((r: { height: number; binds: boolean }) => [r.height, r.binds]), [[2, false], [5, false]]);
   const q2 = block(r1, "kmrbq2", [coin("q2")]);
   const q3 = block(q2, "kmrbq3", [coin("q3")]);
-  const q4 = block(q3, "kmrbq4", [coin("q4"), R], 9000);   // R's first place is now at K
+  const q4 = block(q3, "kmrbq4", [coin("q4"), R], 9000);   // R's first place is now above K
   CHAIN = [r0, r1, q2, q3, q4];
   assert.equal((await syncOnce()).reorgs, 1);
   const bound = (await get(`/key/${A}`)).body;
@@ -261,4 +261,13 @@ test("a key record row the fold cannot read is counted and left out; the address
   const k = foldKeys([...rows, odd], { keyRecordsFrom: 3, pqHeight: 6 }).get(V)!;
   assert.equal(k.unreadable, 2);
   assert.deepEqual(k.key, { commitment: id("km-bad-good-key"), txid: good.txid, height: 4 });
+  // Rows of one address out of chain order (an unsorted call or a damaged table) make its fold refuse as a whole: the
+  // address's records are counted unreadable and its key left unknown, never a throw (a route would answer 500).
+  const later = { ...rows.find((r) => r.txid === good.txid)!, txid: id("km-bad-later"), height: 5 };
+  const outOfOrder = foldKeys([later, ...rows], { keyRecordsFrom: 3, pqHeight: 6 }).get(V)!;
+  assert.equal(outOfOrder.key, null);
+  assert.equal(outOfOrder.unreadable, 1 + 2);
+  assert.equal(outOfOrder.records.length, 0);
+  const inOrder = foldKeys([...rows, later], { keyRecordsFrom: 3, pqHeight: 6 }).get(V)!;
+  assert.deepEqual(inOrder.key, { commitment: id("km-bad-good-key"), txid: good.txid, height: 4 }, "HAPPY PATH: the same rows in chain order");
 });
