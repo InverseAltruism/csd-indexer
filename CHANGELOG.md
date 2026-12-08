@@ -8,10 +8,13 @@ and `/exposure`; until it does, both say they could not check.
 Rollback is a checkout of the release before.
 
 - The home shows the census of `/exposure` in a Public keys panel after the CSD section: the coins at addresses that
-  have spent, that never spent and that are bound, with their address counts, and whether key records count yet.
+  have spent, that never spent and that are bound, with their address counts; a note says that bound addresses are
+  part of Key shown, what the fork height is, whether key records count yet, and how many key records could not be
+  read, if any.
 - An address page says whether the address has shown its public key (it has spent a coin) and its binding from
-  `/key/:a`: bound, with the commitment, the record's transaction and block; not bound; or, while K is unset, that no
-  key record counts yet and how many the indexer lists. A failed read says it could not check.
+  `/key/:a`: bound, with the commitment, the record's transaction and block, and the keys it had before, newest
+  first; not bound, with the key records it has and that none counts. A failed read, or an answer of another shape,
+  says it could not check.
 
 ## 0.3.20
 

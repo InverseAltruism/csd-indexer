@@ -229,8 +229,8 @@ answer the page says it could not check, never that a name is free. A search tha
 or name opens a category only when this indexer holds one by that name, and otherwise says that nothing matches.
 The home shows how many coins sit at addresses that have shown their public key by spending, at addresses that never
 spent, and at bound addresses (`/exposure`); an address page says whether the address has shown its public key and
-whether it is bound (`/key/:a`), and, until a release names the height from which key records count, that none counts
-yet.
+whether it is bound (`/key/:a`) and to which keys it was bound before, and, until a release names the height from which
+key records count, that none counts yet.
 
 Served through the cairn front door (https://cairn-substrate.com/explorer) it also shows the CSD price in USD
 with the venue and time beside every figure, and charts of the emission schedule, the CSD/USD price, the network
