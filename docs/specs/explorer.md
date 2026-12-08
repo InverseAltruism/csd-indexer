@@ -1,6 +1,6 @@
 # Explorer page: what it shows and how
 
-Status: current, 2026-11-17. Moved from the `public/explorer.html` entry and the proxy notes of `AGENTS.md` on
+Status: current, 2026-12-08 (public keys and bindings, section 10). Moved from the `public/explorer.html` entry and the proxy notes of `AGENTS.md` on
 2026-11-17; the statements are as they stood there, split into sections. `AGENTS.md` keeps the rules for changing the
 page; this file keeps the page's behaviour. Change it with the page.
 
@@ -152,3 +152,34 @@ The layout follows the approved design preview's explorer.
 - The hashrate tile and chart are `/analytics/miners?window=1d` and `/analytics/series?window=1d`, labelled with the
   window's real span by the chart module's `hashrateWindowText` (standalone, without the module, the label names no
   window and the tile's title names the block range).
+
+## 10. Public keys and bindings
+
+Where the coins sit by whether their address has shown its public key, and each address's binding, read from the
+indexer's own `/exposure` and `/key/:a`.
+
+- The home has a Public keys panel right after the CSD section (`keysPanel`), from `/exposure`: the coins at addresses
+  that have spent (their public key is on chain), at addresses that never spent, and at bound addresses, each with its
+  count of addresses, at the census's block. The first two split the coins held; Bound does not add to them: a key
+  record spends a coin of its author, so every bound address has spent and its coins are part of Key shown, and Bound
+  counts every bound address, one that holds nothing included, where the other two count only addresses that hold
+  coins. The note says so, says in one clause what the fork height is (a planned upgrade of the chain to post-quantum
+  signatures, from which only its bound key spends from a bound address), and then, with `key_records_from` (K) null,
+  that no key record counts yet, or with K set from which block records count. With `records_unreadable` above 0 it
+  adds how many key records could not be read and are left out of the figures.
+- An address page has more rows (`keyRows`). "public key": "Shown" when `chain_stats.spent` is above 0, else "Not
+  shown". The census counts an address as shown when any of its outputs is spent, so the two differ only for an
+  address whose only spent outputs held 0 base units; `/address/:a` serves no count of spent outputs. "binding", from
+  `/key/:a`: "Bound" with the key commitment (copyable), the record's transaction and its block; with K set and no
+  binding, "Not bound", how many key records the address has and that they were made before block K, so none counts;
+  with K null (the indexer has not been told K), "Not bound" and either that no key record counts yet or, with records,
+  that none counts yet and that a record made before key records count never will (a record below K never binds). "earlier keys", shown when the address had a key
+  before its current one: each record that bound other than the current binding, newest first, with its commitment,
+  transaction and block; when the route cut its list (`records_cut`, past 1,000 records) the row says that keys set
+  after those records are not shown. A "·" separator is joined to the word after it, so a wrapped row never ends in one.
+- A failed read of either route, a 404 included (the front door's proxy answers 404 for a route it does not pass on),
+  or a 200 of another shape (a census without its three figures, a `/key` answer without `records`) is the failed
+  state of section 6: the panel or the row says it could not check, never a zero or "Not bound". So does an address
+  with `records_unreadable` above 0 and no binding, since the record the indexer could not read may be the one that
+  binds.
+- `test/explorer-browser.test.ts` drives each of these states.
