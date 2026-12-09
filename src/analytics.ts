@@ -6,7 +6,7 @@
 // Integer columns arrive from the store as number-when-exact / bigint-past-2^53 (db.ts):
 // big() normalizes to BigInt for math, amt() serializes (a stray BigInt would crash
 // JSON.stringify; total emission crosses 2^53 in a few years and must never 500 these endpoints).
-import { store, snapshot } from "./db.js";
+import { store, snapshot, joinSum } from "./db.js";
 import { addressStats, amt, tipRow as tipRowCanonical } from "./queries.js";
 import { COIN, workForBits } from "@inversealtruism/csd-codec";
 
@@ -16,8 +16,15 @@ const WINDOWS: Record<string, number> = { "1d": 720, "7d": 5040, "30d": 21600 };
 // Public args are canonicalized before they reach the memo key (below), so varying ?window, ?limit or ?points
 // cannot add a scan per tip: an unknown window collapses to "all", the rich list is read once per tip at
 // RICHLIST_MAX and every ?limit is a slice of it. A tip's cache then holds 4 miners entries, one rich list, and at
-// most 4 x 200 series entries, each a read of at most 201 block rows (test/analytics-memo.test.ts).
+// most 4 x 200 series entries, each a read of at most 201 block rows (test/analytics-memo.test.ts). No canonical
+// form bounds the addresses /analytics/payouts is asked about, so its memo holds a fixed number of entries instead
+// (PAYERS_MEMO_MAX, below).
 const normWindow = (w: string): string => (Object.hasOwn(WINDOWS, w) ? w : "all");
+/** A window's rows at a tip are those with from < height <= tip; an unknown window is all-time, from 0. */
+function windowFrom(window: string, tipHeight: number): { window: string; from: number } {
+  const span = WINDOWS[window] ?? 0;
+  return span ? { window, from: Math.max(0, tipHeight - span) } : { window: "all", from: 0 };
+}
 const RICHLIST_MAX = 500;
 const normLimit = (limit: number): number => Math.max(1, Math.min(RICHLIST_MAX, Math.floor(Number(limit)) || 100));
 // /analytics/series bucket count: same canonicalize-before-memo rule, [1,200], default 56.
@@ -63,22 +70,36 @@ async function tipKey(): Promise<string | null> {
   const r = await tipRowCanonical();
   return r ? `${r.height}:${r.hash}` : null;
 }
-// Exported so server.ts can give /health's counts() the same once-per-block treatment: /health is
-// the failover-LB poll target, so its four COUNT(*) full scans were the most-hit unmemoized cost.
-export function memoByTip<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+/** memoByTip's cache for a caller that already holds the tip's key: the key first, then fn's args. With `max` it
+ *  keeps the `max` most recently read entries of the tip, for args that no small fixed set bounds. */
+function memoAtTip<A extends unknown[], R>(fn: (...args: A) => Promise<R>, max = Infinity): (tip: string, ...args: A) => Promise<R> {
   let curKey: string | null = null;
-  const cache = new Map<string, Promise<R>>();
-  return async (...args: A): Promise<R> => {
-    const key = await tipKey();
-    if (key === null) return fn(...args);                 // no tip indexed → compute, don't cache
-    if (key !== curKey) { cache.clear(); curKey = key; }  // tip moved → drop stale-tip entries
+  const cache = new Map<string, Promise<R>>();   // in order of last read when max is named
+  return (tip: string, ...args: A): Promise<R> => {
+    if (tip !== curKey) { cache.clear(); curKey = tip; }  // tip moved → drop stale-tip entries
     const mk = JSON.stringify(args);
     const hit = cache.get(mk);
-    if (hit) return hit;
+    if (hit) {
+      if (max !== Infinity) { cache.delete(mk); cache.set(mk, hit); }
+      return hit;
+    }
     const p = fn(...args);
+    if (cache.size >= max) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
     cache.set(mk, p);
     p.catch(() => { if (cache.get(mk) === p) cache.delete(mk); });
     return p;
+  };
+}
+// Exported so server.ts can give /health's counts() the same once-per-block treatment: /health is
+// the failover-LB poll target, so its four COUNT(*) full scans were the most-hit unmemoized cost.
+export function memoByTip<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  const atTip = memoAtTip(fn);
+  return async (...args: A): Promise<R> => {
+    const key = await tipKey();
+    return key === null ? fn(...args) : atTip(key, ...args);   // no tip indexed → compute, don't cache
   };
 }
 
@@ -110,8 +131,7 @@ async function windowHashrate(fromHeight: number, toHeight: number): Promise<{ h
 async function minersImpl(window: string): Promise<unknown> {
   const tip = await tipRow();
   if (!tip) return { ok: false, error: "no blocks indexed" };
-  const span = WINDOWS[window] ?? 0; // 0 / unknown → all-time
-  const from = span ? Math.max(0, Number(tip.height) - span) : 0;
+  const { window: named, from } = windowFrom(window, Number(tip.height));
 
   const rows = await store().all<{ addr: string; blocks: number | bigint; last_height: number | bigint; last_time: number | bigint }>(`
     SELECT miner AS addr, COUNT(*) AS blocks, MAX(height) AS last_height, MAX(time) AS last_time
@@ -148,7 +168,7 @@ async function minersImpl(window: string): Promise<unknown> {
   const nBlocks = Number(agg?.blocks ?? 0);
 
   return {
-    ok: true, window: span ? window : "all", from_height: from, to_height: Number(tip.height),
+    ok: true, window: named, from_height: from, to_height: Number(tip.height),
     blocks: nBlocks, total_txs: amt(agg?.txs), total_fees: amt(fees?.f),
     avg_interval_secs: nBlocks > 1 ? (Number(agg?.t1) - Number(agg?.t0)) / (nBlocks - 1) : null,
     network_hashrate: hr?.hashrate ?? null,
@@ -156,6 +176,74 @@ async function minersImpl(window: string): Promise<unknown> {
     concentration: { top1, top3, hhi },
     miners: minersOut,
   };
+}
+
+// ── /analytics/payouts ───────────────────────────────────────────────────────
+// What an address paid on to other addresses in a window. A pool shows on the chain as one coinbase address that
+// spends its rewards to many addresses; a solo miner spends to itself or to one address. A payout is a non-coinbase
+// transaction the address authored (txs.signer, the owner of the coin input 0 spends) with at least one output to
+// another address. An output back to the author (change) and an output with no address are no payment, and inputs
+// past the first are not read: a transaction counts for the author of input 0 only.
+//
+// On SQLite both statements seek idx_txs_signer for the address, read its txs rows of every height (the index holds
+// no height, so the window and the coinbase flag are checked on the row) and reach the outputs of the rows left
+// through the outputs primary key (test/analytics-payouts.test.ts pins that plan); Postgres picks by its statistics.
+// The cost grows with the address's own transactions and with its payouts' outputs in the window, which the grouping
+// by payee sorts, not with the chain (docs/specs/indexer.md section 4 has the measured figures).
+//
+// A sum is two sums, of value >> 32 and of value & 0xFFFFFFFF, joined by db.ts joinSum, as address_totals holds its
+// sums: payments add up without a bound over a window, and where one SUM(value) passes 2^63 SQLite throws while
+// Postgres answers. The casts are for Postgres, whose SUM of a BIGINT is a NUMERIC, which has no shift. The payees
+// are ordered by the joined sum: the low sum's carry moves into the high one first, so the two compare as the value.
+export const PAYOUT_ADDRS_MAX = 16;
+const PAYOUT_TOP = 10;
+const PAYOUT_ROWS = "FROM txs t JOIN outputs o ON o.txid = t.txid " +
+  "WHERE t.signer = ? AND t.coinbase = 0 AND t.height > ? AND t.height <= ? AND o.addr <> t.signer";
+const VALUE_HI = "COALESCE(o.value, 0) >> 32", VALUE_LO = "COALESCE(o.value, 0) & 4294967295";
+const PAYOUT_TOTALS_SQL = "SELECT COUNT(DISTINCT t.txid) AS payout_txs, COUNT(DISTINCT o.addr) AS payees, " +
+  `SUM(${VALUE_HI}) AS hi, SUM(${VALUE_LO}) AS lo, MIN(t.height) AS first_height, MAX(t.height) AS last_height ${PAYOUT_ROWS}`;
+const PAYOUT_TOP_SQL = "SELECT payee, hi, lo, txs FROM (" +
+  `SELECT o.addr AS payee, CAST(SUM(${VALUE_HI}) AS BIGINT) AS hi, CAST(SUM(${VALUE_LO}) AS BIGINT) AS lo, COUNT(DISTINCT t.txid) AS txs ` +
+  `${PAYOUT_ROWS} GROUP BY o.addr) g ORDER BY hi + (lo >> 32) DESC, lo & 4294967295 DESC, payee ASC LIMIT ${PAYOUT_TOP}`;
+
+type Int = number | bigint;
+interface Payer {
+  addr: string; payout_txs: number; payees: number; paid: string;
+  top: { addr: string; value: string; txs: number }[];
+  first_height: number | null; last_height: number | null;
+}
+
+/** What `addr` paid to other addresses at heights above `from` up to `to`. */
+async function payerImpl(addr: string, from: number, to: number): Promise<Payer> {
+  const t = await store().get<{ payout_txs: Int; payees: Int; hi: Int | null; lo: Int | null; first_height: Int | null; last_height: Int | null }>(
+    PAYOUT_TOTALS_SQL, addr, from, to);
+  const top = await store().all<{ payee: string; hi: Int; lo: Int; txs: Int }>(PAYOUT_TOP_SQL, addr, from, to);
+  return {
+    addr, payout_txs: Number(t?.payout_txs ?? 0), payees: Number(t?.payees ?? 0), paid: joinSum(t?.hi, t?.lo).toString(),
+    top: top.map((r) => ({ addr: r.payee, value: joinSum(r.hi, r.lo).toString(), txs: Number(r.txs) })),
+    first_height: t?.first_height == null ? null : Number(t.first_height),
+    last_height: t?.last_height == null ? null : Number(t.last_height),
+  };
+}
+// No canonical form bounds the addresses a caller can ask about, so the memo keeps this many payers of the tip, the
+// most recently read, each under its address and height range: two windows that cover the same heights share an
+// entry, and so do two address lists that share an address. A caller that repeats its request (the site asks about
+// a tip's miners) costs each address one read per tip and range. A caller that varies its addresses costs what no
+// memo would and holds no more memory than this; to have one kept address read again it must first ask about this
+// many others.
+export const PAYERS_MEMO_MAX = 256;
+const payerAtTip = memoAtTip(payerImpl, PAYERS_MEMO_MAX);
+
+/** `addrs` is the canonical list (lowercase, distinct, sorted); `payers` answers each in that order. */
+async function payoutsImpl(addrs: string[], window: string): Promise<unknown> {
+  const tip = await tipRowCanonical();
+  if (!tip) return { ok: false, error: "no blocks indexed" };
+  const to = Number(tip.height);
+  const { window: named, from } = windowFrom(window, to);
+  const payers: Payer[] = [];
+  // one at a time: the answer's reads stay on the snapshot's one connection
+  for (const addr of addrs) payers.push(await payerAtTip(`${tip.height}:${tip.hash}`, addr, from, to));
+  return { ok: true, window: named, from_height: from, to_height: to, payers };
 }
 
 interface Holder { rank: number; addr: string; balance: number | string; utxos: number; pct_of_emitted: number }
@@ -314,3 +402,8 @@ export const richlist = async (limit = 100): Promise<unknown> => {
 export const supply = memoByTip(supplyImpl);
 const seriesMemo = memoByTip(oneView(seriesImpl));
 export const series = (window: string, points = SERIES_POINTS_DEFAULT): Promise<unknown> => seriesMemo(normWindow(window), normPoints(points));
+// The answer is put together per read, in one view, from the memo's payers of that view's tip (payerAtTip).
+const payoutsView = oneView(payoutsImpl);
+/** What each of `addrs` paid to other addresses in `window`; the route refuses a list that is not 1 to PAYOUT_ADDRS_MAX addresses. */
+export const payouts = (addrs: string[], window: string): Promise<unknown> =>
+  payoutsView([...new Set(addrs.map((a) => a.toLowerCase()))].sort(), normWindow(window));

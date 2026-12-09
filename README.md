@@ -170,6 +170,16 @@ The extras:
   as `text/plain` (for example `6553149.49800771`, or `6553150` when whole), exact to the base unit,
   for listing sites such as CoinMarketCap. An empty index answers 503 and an error 500, never a
   number.
+- `GET /analytics/payouts?addrs=&window=`: what each of 1 to 16 addresses (comma-separated, in any case) paid to
+  other addresses in the window (`1d`, `7d`, `30d` or `all`, as on `/analytics/miners`; `1d` when absent). A pool
+  shows on the chain as one coinbase address that spends its rewards to many addresses, a solo miner as one that
+  spends to itself or to one address. `payers` holds one entry per address, lowercase and sorted: `payout_txs`
+  (its transactions in the window, coinbases aside, that pay at least one output to another address), `payees`
+  (the distinct other addresses), `paid` (the base units paid to them, as a decimal string; change back to the
+  address is not counted), `top` (up to 10 payees by value, each `{ addr, value, txs }`) and `first_height` and
+  `last_height` of those transactions. An address that paid nothing has zeros, an empty `top` and null heights.
+  The answer also names `window`, `from_height` (the window holds the heights above it) and `to_height`. A list
+  that is not 1 to 16 addresses answers 400 `{ ok: false, error }`.
 - `GET /health`: version, backend, indexed height, the indexed tip (`tip_height`, `tip_hash`, `chainwork`, from the
   node's blocks), `node_tip_height` (the node's tip at this process's last sync pass; null in a process that runs no
   sync loop, such as `npm run serve`), `authorHold` (`{ height, txid, reason }` of the block this process's last sync
@@ -276,7 +286,10 @@ outputs keep their first state: an output a later occurrence creates again is co
 list and the coinbase totals, and keeps its first spender. With `CSD_INDEX_FROM` above 0 the indexer holds nothing
 below that height, so first means first at or above it. SQLite serves tens of readers, not
 hundreds (see SQLite or Postgres above). `/analytics/miners` credits a block to the address its coinbase's first
-output pays, which the miner chooses: the shares are a display figure, not proof of who mined. A record's author is
+output pays, which the miner chooses: the shares are a display figure, not proof of who mined. `/analytics/payouts`
+counts addresses, not people: a transaction counts for the owner of its first input only, one member can be paid at
+many addresses, and an exchange's withdrawals look like a pool's payouts, so the figures suggest a pool and prove
+none. A record's author is
 read from the indexer's own outputs, so with `CSD_INDEX_FROM` above 0 any coin the index does not hold gives a record
 no author (it cannot tell a coin below its start from a missing one); from 0 such a record holds the index. A key
 record with no author binds nobody in `/key`.

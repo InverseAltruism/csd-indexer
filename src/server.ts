@@ -397,6 +397,15 @@ export function buildApp() {
   app.get("/analytics/supply/total", supplyText((f) => f.total));
   app.get("/analytics/supply/circulating", supplyText((f) => f.circulating));
   app.get("/analytics/series", h(async (req, res) => res.json(await analytics.series(String(req.query.window ?? "1d"), Number(req.query.points ?? 56)))));
+  // What each asked address paid on to other addresses in the window: the chain's sign of a pool (analytics.ts).
+  app.get("/analytics/payouts", h(async (req, res) => {
+    const raw: unknown = req.query.addrs;
+    const addrs = typeof raw === "string" ? raw.split(",") : [];
+    if (!addrs.length || addrs.length > analytics.PAYOUT_ADDRS_MAX || !addrs.every((a) => ADDR.test(a.toLowerCase()))) {
+      return res.status(400).json({ ok: false, error: `want addrs=0x<40-hex>[,0x<40-hex>...], 1 to ${analytics.PAYOUT_ADDRS_MAX} addresses` });
+    }
+    return res.json(await analytics.payouts(addrs, String(req.query.window ?? "1d")));
+  }));
 
   app.use(finalErrorHandler);
 
