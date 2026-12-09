@@ -109,10 +109,11 @@ or later).
   header root gives no proof (`test/indexer.test.ts`).
 - `src/queries.ts`: the read-side SQL; `amt()` and `jsonSafe()`, the bigint to JSON-safe serialization; the `heightOk`
   guard.
-- `src/analytics.ts`: `/analytics/{miners,richlist,supply,series}`. The emission schedule is single-sourced from
-  csd-codec. `memoByTip` memoizes per tip: the promise is cached before it settles, so concurrent reads share one
+- `src/analytics.ts`: `/analytics/{miners,richlist,supply,series,payouts}`. The emission schedule is single-sourced
+  from csd-codec. `memoByTip` memoizes per tip: the promise is cached before it settles, so concurrent reads share one
   computation, and a rejected one is dropped. The rich list is read once per tip at 500 and each `?limit` slices it
-  (`test/analytics-memo.test.ts`).
+  (`test/analytics-memo.test.ts`). `/analytics/payouts` keeps the same cache per asked address under a fixed count
+  (section 4).
 - `src/keys.ts`: the key map (section 5, Key map), folded on read from `proposals` rows; `/key/:a` and `/exposure`.
 - `src/keycheck.ts`: the comparison of the key map with the node's `/key`, run by `cli.ts run` between sync passes
   (section 5, Key map).
@@ -258,6 +259,24 @@ The endpoint list for integrators is `README.md` "The API"; keep it in step with
   `/address/:a/reputation` (aggregates over the newest 200
   attestations; past that `truncated: true` and a `note` naming the window; `test/reputation-window.test.ts`);
   `/analytics/*`; `/key/:a` and `/exposure` (section 5, Key map).
+- `/analytics/payouts?addrs=&window=`: per asked address, the transactions in the window that the address authored
+  (`txs.signer`), coinbases aside, with an output to another address: their count, the distinct other addresses, the
+  sum paid to them, the 10 largest payees and the first and last height. Change back to the address and outputs
+  with no address are not counted. It reads rows the index already holds (`txs`, `outputs`) and has no table or
+  index of its own, so unwind and replay need nothing. The list is 1 to 16 comma-separated addresses, counted as
+  sent (a repeated address counts again), then lowercased, made distinct and sorted; anything else is 400
+  `{ ok: false, error }`. The window is `/analytics/miners`'s. Two statements an address, one address at a time
+  inside one `snapshot()`, so a request holds one connection: on SQLite a seek on `idx_txs_signer` and on the
+  outputs primary key (the test pins the plan), on Postgres what the planner picks. `idx_txs_signer` holds no
+  height, so a read walks the address's `txs` rows of every height, then the outputs of the window's payouts, which
+  the grouping by payee sorts. A sum is two sums joined by `joinSum`, as in `address_totals`, so a sum past 2^63 is
+  exact on both backends. The memo holds 256 payers of the tip, each under its address and height range, the least
+  recently read dropped first: no canonical form bounds the addresses a caller names, so a fixed count bounds the
+  memo, and the answer is put together per request from it. Two windows that cover the same heights, and two lists
+  that share an address, share entries. Measured on an address with 100,000 payout transactions of 20 payees each
+  (2.1 million outputs) and 50,000 coinbases, the first read at a tip: SQLite about 0.08 s for `1d`, 0.9 s for
+  `30d` and 4.7 s for `all`; Postgres 16 at its default settings about 0.15 s, 2.0 s and 6.3 s. A repeated read is
+  a memo hit. `test/analytics-payouts.test.ts`.
 - `/health`: version, backend, indexed_height, chainwork, stale; counts memoized per tip; `checkpoint_floor`;
   `authorHold`, the block the last sync pass held (section 5, Authors; `test/author-hold.test.ts`); `key_records_from`,
   `pq_height` and `keyCheck` (section 5, Key map);
@@ -426,7 +445,7 @@ COMMIT by hand.
 
 - `npm test` globs `test/*.test.ts`. Suites include indexer (reorg unwind and replay, incident regression),
   checkpoint-floor, rpc-failover, dbtx-isolation, analytics, analytics-lockstep (pins the codec's emission values, so a
-  bad codec bump fails loudly here), analytics-memo, author-hold, decode, health, key-map, key-map-vectors,
+  bad codec bump fails loudly here), analytics-memo, analytics-payouts, author-hold, decode, health, key-map, key-map-vectors,
   key-check, miner-column, pagination, reorg-e2e and stream. The random walks of `test/address-totals.test.ts` and `test/coinbase-totals.test.ts` write hostile
   shapes; `test/_held.ts` drops a transaction `writeBlock` holds and checks that the refused write changed no row.
   A test opens the API and `mockNode` through `test/_server.ts` `listenLocal` (127.0.0.1, a free port,

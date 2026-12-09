@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.22
+
+Operator: one new read route; no new table, index or column, nothing to migrate. Every other answer and stored row is
+as in 0.3.21.
+Rollback is a checkout of the release before.
+
+- `GET /analytics/payouts?addrs=&window=`: what each of 1 to 16 addresses paid to other addresses in the window (`1d`,
+  `7d`, `30d` or `all`, as on `/analytics/miners`). A pool shows on the chain as one coinbase address that spends its
+  rewards to many addresses, a solo miner as one that spends to itself or to one address; `/analytics/miners` lists
+  each as one miner. Per address: `payout_txs`, `payees`, `paid` (base units, a decimal string), `top` (up to 10 payees
+  by value) and `first_height` and `last_height`; an address that paid nothing has zeros, an empty `top` and null
+  heights. Its coinbases and the change back to it are not counted. A list that is not 1 to 16 addresses answers 400.
+- The route reads `txs` and `outputs` rows the index already holds, two statements an address inside one snapshot.
+  Its memo holds 256 addresses' answers of the tip, the least recently read dropped first, since no fixed set bounds
+  the addresses a caller names. On an address with 100,000 payout transactions of 20 payees each, the first read at a
+  tip took from about 0.08 s (`1d`) to 4.7 s (`all`) on SQLite and from 0.15 s to 6.3 s on Postgres 16; a repeated
+  read is a memo hit.
+- The sums are exact past 2^63 on both backends: each is two sums joined, as `address_totals` holds its own.
+  `test/analytics-payouts.test.ts`.
+
 ## 0.3.21
 
 Operator: the explorer page only; no `src/` change, nothing to migrate. `public/explorer.html` is read per request, so
