@@ -18,6 +18,8 @@ unknown locktime until this release runs again and fills the key topic's.
   address's records are then counted in `records_unreadable` on `/key/:a` and `/exposure`, and its `key` is null. Below
   K, or while K is unset, no record counts whatever its locktime. This release is ready for a key record rule that
   counts a record only when its transaction's locktime is K; the pinned csd-light does not apply that rule yet.
+- `GET /key/:a`: each entry of `records` gains `locktime`, the record's transaction locktime as stored, or null where
+  it is unknown. Every other field is unchanged.
 - `GET /proposal/:id`, `GET /domain/:d/proposals` and the `/proposals` feed answer the fields they answered before and
   no locktime.
 - `/health` gains `key_locktime_unknown`. `keyCheck.compared.authors_total` is documented as the addresses that

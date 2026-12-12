@@ -17,8 +17,9 @@ export interface KeyTopicRow {
 }
 /** An address's binding, in the node's /key shape. */
 export interface KeyBinding { commitment: string; txid: string; height: number }
-/** A key record of an address, and whether it bound the address under the rules in force. */
-export interface KeyRecordView extends KeyBinding { pos: number; binds: boolean }
+/** A key record of an address, whether it bound the address under the rules in force, and its transaction's locktime
+ *  as stored (null when unknown: a row an older release wrote, until the fill reads it). */
+export interface KeyRecordView extends KeyBinding { pos: number; binds: boolean; locktime: number | null }
 /** What the fold gives for one address: its binding (null for none), its key records in chain order (the first
  *  `recordsMax` the fold was given), how many it authored, and how many rows of its in the topic the fold could not
  *  read as a key record. */
@@ -115,7 +116,9 @@ export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, re
     const keys = out.get(r.address) ?? noKeys();
     out.set(r.address, keys);
     if (keys.recordsTotal++ < recordsMax) {
-      const view: KeyRecordView = { commitment, txid: r.txid, height: entry.height, pos: entry.pos, binds: false };
+      const view: KeyRecordView = {
+        commitment, txid: r.txid, height: entry.height, pos: entry.pos, binds: false, locktime: r.locktime == null ? null : Number(r.locktime),
+      };
       keys.records.push(view);
       run.views.set(entry, view);
     }

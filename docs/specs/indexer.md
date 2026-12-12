@@ -408,8 +408,9 @@ so an unwind, a replay or a change of K or H at a restart give the map a fresh i
 map has beyond the payload is `proposals.locktime`, each Propose's transaction locktime as `writeBlock` reads it
 (`decode.ts` `txLocktime`: a u32, else NULL). A database an older release wrote gains the column at start with every
 row NULL, never 0 (`db.ts` `ADDED_COLUMNS`); the fill (section 3) sets the key topic's rows from the node, and the rows
-of other domains stay NULL, which nothing reads: the API serves the proposal fields by name and leaves the locktime out,
-so an index that ran an older release answers as a fresh one does (`test/proposal-locktime.test.ts`). The fold is
+of other domains stay NULL, which nothing reads: the proposal routes serve the proposal fields by name and leave the
+locktime out, so an index that ran an older release answers them as a fresh one does. `/key/:a` serves each listed
+record's `locktime`, null for a row the fill has not read yet (`test/proposal-locktime.test.ts`). The fold is
 handed each row's locktime. A key record row whose locktime is NULL at or above K, with K set, may be the record that
 binds its author: the address's fold is refused as a whole, as for rows out of chain order, so its records count in
 `records_unreadable` and its key is null, and the explorer says it could not check. Below K, or with K unset, no

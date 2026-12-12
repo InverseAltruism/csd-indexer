@@ -1,7 +1,8 @@
 // proposals.locktime: each Propose's transaction locktime (a u32), which the key map folds. A row written by this
 // release has it; a database written before the column gains it at its next start with every row unknown (NULL, never
 // 0); the fill (src/locktime-fill.ts) reads the key topic's unknown rows from the node's blocks. A key record row whose
-// locktime is unknown at or above K is counted unreadable, and its address's key is unknown. The API serves no locktime.
+// locktime is unknown at or above K is counted unreadable, and its address's key is unknown. /key/:a serves each record's
+// locktime; the proposal routes serve none.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
@@ -96,7 +97,7 @@ test("a database written before the column gains it at start with every row unkn
     from: (await get("/domain/csd.key/proposals?from=0")).body,
     feed: (await get("/proposals")).body,
   };
-  assert.equal("locktime" in before.one, false, "the API serves no locktime");
+  assert.equal("locktime" in before.one, false, "the proposal routes serve no locktime");
   await olderRelease();
   assert.deepEqual(await locktimes(), Object.fromEntries(Object.keys(WRITTEN).map((t) => [t, null])), "unknown, not 0");
   assert.deepEqual({
@@ -190,6 +191,22 @@ test("the fold is handed each row's own locktime", async () => {
   const rows = await keyTopicRows();
   assert.deepEqual(rows.map((r) => [r.txid, payloadTx(r).locktime]),
     [[RA1.txid, K], [RA3.txid, K], [RB3.txid, K], [RC4.txid, 0], [RC5.txid, 0xffff_ffff]]);
+});
+
+test("/key/:a serves each record's stored locktime, null where it is unknown; every other field as before", async () => {
+  const ra1 = { commitment: id("pl-key-a1"), txid: RA1.txid, height: 1, pos: 1, binds: false };
+  const ra3 = { commitment: id("pl-key-a3"), txid: RA3.txid, height: 3, pos: 1, binds: true };
+  const known = (await get(`/key/${A}`)).body;
+  assert.deepEqual(known.records, [{ ...ra1, locktime: K }, { ...ra3, locktime: K }]);
+  assert.deepEqual((await get(`/key/${C}`)).body.records.map((r: { locktime: unknown }) => r.locktime),
+    LOCKTIME_RULE_PINNED ? [] : [0, 0xffff_ffff], "the largest u32 as stored");
+  // A row an older release wrote, below K: listed with an unknown locktime under the pinned csd-light; with the rule it
+  // is no key record and is not listed.
+  await store().run("UPDATE proposals SET locktime = NULL WHERE txid = ?", RA1.txid);
+  const unknown = (await get(`/key/${A}`)).body;
+  assert.deepEqual(unknown.records, LOCKTIME_RULE_PINNED ? [{ ...ra3, locktime: K }] : [{ ...ra1, locktime: null }, { ...ra3, locktime: K }]);
+  assert.deepEqual(unknown.key, known.key, "HAPPY PATH: the binding is unchanged");
+  await store().run("UPDATE proposals SET locktime = ? WHERE txid = ?", K, RA1.txid);
 });
 
 // The rule itself (csd-light): only a record with K in its locktime binds. C's two records carry 0 and 2^32 - 1.

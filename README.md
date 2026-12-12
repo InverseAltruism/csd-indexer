@@ -138,7 +138,8 @@ The extras:
     formats.
 - `GET /key/:a`: the address's binding in the shape of the node's `/key` (`ok`, `address`, `tip`, `tip_height`,
   `key_records_from`, `key: { commitment, txid, height }` or null), with `pq_height`; `records`, the key records the
-  address authored in chain order, `[{ commitment, txid, height, pos, binds }]`, at most the first 1,000;
+  address authored in chain order, `[{ commitment, txid, height, pos, binds, locktime }]`, at most the first 1,000,
+  where `locktime` is the record's transaction locktime as stored, or null where the indexer has not stored it;
   `records_total`, how many it authored; `records_cut`, true when `records` stops before the last; and
   `records_unreadable`, how many of the address's rows in the topic could not be read as a key record (a
   `payload_hash` that is not 32 bytes, which a node never writes), each left out. `key` is folded from every readable

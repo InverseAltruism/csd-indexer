@@ -87,10 +87,10 @@ test("records from K bind in block order: the first before H, the newest from H;
   const a = (await get(`/key/${A}`)).body;
   assert.deepEqual(a.key, { commitment: KB, txid: R6.txid, height: 6 });
   assert.deepEqual(a.records, [
-    { commitment: KA, txid: R1.txid, height: 1, pos: 1, binds: false },
-    { commitment: KA, txid: R3.txid, height: 3, pos: 1, binds: true },
-    { commitment: KB, txid: R4.txid, height: 4, pos: 1, binds: false },
-    { commitment: KB, txid: R6.txid, height: 6, pos: 1, binds: true },
+    { commitment: KA, txid: R1.txid, height: 1, pos: 1, binds: false, locktime: 3 },
+    { commitment: KA, txid: R3.txid, height: 3, pos: 1, binds: true, locktime: 3 },
+    { commitment: KB, txid: R4.txid, height: 4, pos: 1, binds: false, locktime: 3 },
+    { commitment: KB, txid: R6.txid, height: 6, pos: 1, binds: true, locktime: 3 },
   ]);
   assert.equal(a.tip, b6.hash);
   assert.equal(a.tip_height, 6);
@@ -151,8 +151,8 @@ test("a key record held at a second place counts at its first: below K first, at
   const a = (await get(`/key/${A}`)).body;
   assert.equal(a.key, null);
   assert.deepEqual(a.records, [
-    { commitment: KA, txid: R.txid, height: 2, pos: 1, binds: false },
-    { commitment: KA, txid: R.txid, height: 5, pos: 1, binds: false },
+    { commitment: KA, txid: R.txid, height: 2, pos: 1, binds: false, locktime: 3 },
+    { commitment: KA, txid: R.txid, height: 5, pos: 1, binds: false, locktime: 3 },
   ]);
   const r6 = block(r5, "kmr6", [coin("6"), R2]);     // a fresh record of A at H: it binds
   CHAIN = [r0, r1, r2, r3, r4, r5, r6];
@@ -222,7 +222,7 @@ test("/key/:a lists at most KEY_RECORDS_MAX records, says it is cut, and binds b
   assert.equal(w.records.length, KEY_RECORDS_MAX);
   assert.equal(w.records_total, n);
   assert.equal(w.records_cut, true);
-  assert.deepEqual(w.records[0], { commitment: id("km-cap-key-0"), txid: recs[0]!.txid, height: 6, pos: 1, binds: true });
+  assert.deepEqual(w.records[0], { commitment: id("km-cap-key-0"), txid: recs[0]!.txid, height: 6, pos: 1, binds: true, locktime: 3 });
   assert.deepEqual(w.key, { commitment: id(`km-cap-key-${n - 1}`), txid: recs[n - 1]!.txid, height: 6 }, "bound by the last record, past the list");
   const a = (await get(`/key/${A}`)).body;
   assert.equal(a.records_cut, false, "HAPPY PATH: an address under the cap is not cut");

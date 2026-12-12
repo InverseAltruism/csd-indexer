@@ -138,7 +138,8 @@ is a narrative in `docs/incidents/README.md`.
   records and folds them all. A row the fold cannot read is counted (`records_unreadable`) and left out, never a 500.
   The fold is handed each row's stored locktime (`proposals.locktime`, a u32). A row with none (NULL: an older
   release wrote it; never defaulted to 0) at or above K leaves its address's key unknown and its records unreadable
-  until the fill reads it from a block whose hash is the one the index holds; the API serves no locktime.
+  until the fill reads it from a block whose hash is the one the index holds. `/key/:a` serves each record's locktime
+  (null while unknown); the proposal routes serve none.
   `test/key-map*.test.ts`, `test/key-check*.test.ts`, `test/key-plan.test.ts`, `test/proposal-locktime.test.ts`.
 - First occurrence: a txid has one row in `txs`, `proposals` and `attestations`, and its outputs one row each, at the
   lowest height and position the indexed chain holds it (csd-sdk `packages/cairnx/CONVENTION.md` section 32). A later
