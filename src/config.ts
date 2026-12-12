@@ -115,7 +115,7 @@ export const CFG = {
   keyRules: keyRules(),
   // Seconds between two runs of the comparison with the node's /key (src/keycheck.ts), in the `run` loop.
   keyCheckSecs: num("CSD_KEY_CHECK_SECS", 600),
-  // Addresses with a key record one run compares at most: half the newest by their last record, half a slice of the
+  // Addresses with a proposal in the key topic one run compares at most: half the newest by their last record, half a slice of the
   // rest in address order that moves on each run; the random sample of addresses without a record comes on top. At
   // least 2, so each half has one; a smaller or fractional value below 2 takes the default.
   keyCheckMax: wholeAtLeast(num("CSD_KEY_CHECK_MAX", 256), 2, 256),

@@ -62,7 +62,7 @@ const KA = id("key A"), KB = id("key B");
 const genesis: Tx = { txid: id("kc-genesis"), inputs: [], outputs: [A, B, ...OTHERS].map((a) => ({ script_pubkey: a, value: 1000 })) };
 const rec = (tag: string, vout: number, commitment: string): Tx => ({
   txid: id(tag), inputs: [{ prev_txid: genesis.txid, vout }], outputs: [{ script_pubkey: OTHERS[0]!, value: 1 }],
-  app: { type: "Propose", domain: "csd.key", payload_hash: commitment, uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+  locktime: 2, app: { type: "Propose", domain: "csd.key", payload_hash: commitment, uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
 });
 const cb = (h: string): Tx => ({ txid: id(`kc-cb-${h}`), inputs: [], outputs: [{ script_pubkey: OTHERS[1]!, value: 50 }] });
 const RA = rec("kc-ra", 0, KA), RB1 = rec("kc-rb1", 1, KB);

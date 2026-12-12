@@ -92,13 +92,20 @@ export const PG_INTEGER_MAX = 2 ** 31 - 1;
 // database created before the column gets it at its next start, and every start gives each coinbase row without a
 // miner (written before the column, or by an older version since) its miner and signer from its output 0, as writeBlock
 // writes them, so the rows equal a fresh index's (test/miner-column.test.ts).
-// A start asks before it adds the column: SQLite has no IF NOT EXISTS on ADD COLUMN, and on Postgres the ALTER would
-// take txs's ACCESS EXCLUSIVE lock at every start.
-const MINER_COLUMN = "ALTER TABLE txs ADD COLUMN miner TEXT";
-const MINER_PRESENT: Record<Store["backend"], string> = {
-  sqlite: "SELECT 1 AS present FROM pragma_table_info('txs') WHERE name = 'miner'",
-  postgres: "SELECT 1 AS present FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'txs' AND column_name = 'miner'",
-};
+// proposals.locktime is the transaction's locktime (a u32), which the key map folds (src/keys.ts). A database created
+// before the column gets it at its next start with every row NULL (unknown): only a write by writeBlock or the fill of
+// src/locktime-fill.ts sets it, so a row an older release wrote never reads as a known locktime
+// (test/proposal-locktime.test.ts).
+// A start asks before it adds a column: SQLite has no IF NOT EXISTS on ADD COLUMN, and on Postgres the ALTER would
+// take the table's ACCESS EXCLUSIVE lock at every start.
+const ADDED_COLUMNS = [
+  { table: "txs", column: "miner", type: "TEXT" },
+  { table: "proposals", column: "locktime", type: "BIGINT" },
+] as const;
+const columnPresent = (backend: Store["backend"], c: (typeof ADDED_COLUMNS)[number]): string => backend === "sqlite"
+  ? `SELECT 1 AS present FROM pragma_table_info('${c.table}') WHERE name = '${c.column}'`
+  : `SELECT 1 AS present FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '${c.table}' AND column_name = '${c.column}'`;
+const addColumn = (c: (typeof ADDED_COLUMNS)[number]): string => `ALTER TABLE ${c.table} ADD COLUMN ${c.column} ${c.type}`;
 const OUTPUT0_ADDR = "(SELECT o.addr FROM outputs o WHERE o.txid = txs.txid AND o.vout = 0)";
 const MINER_FILL = `UPDATE txs SET miner = ${OUTPUT0_ADDR}, signer = ${OUTPUT0_ADDR} WHERE coinbase = 1 AND miner IS NULL`;
 // blocks.version is BIGINT (u32 in the codec; int4 overflowed on pg and wedged writeBlock). A Postgres
@@ -130,7 +137,7 @@ const DDL = `
   );
   CREATE TABLE IF NOT EXISTS proposals (
     txid TEXT PRIMARY KEY, domain TEXT, payload_hash TEXT, uri TEXT,
-    expires_epoch BIGINT, proposer TEXT, fee BIGINT, height BIGINT, time BIGINT
+    expires_epoch BIGINT, proposer TEXT, fee BIGINT, height BIGINT, time BIGINT, locktime BIGINT
   );
   CREATE TABLE IF NOT EXISTS attestations (
     txid TEXT PRIMARY KEY, proposal_id TEXT, attester TEXT, score BIGINT,
@@ -243,7 +250,7 @@ class SqliteStore implements Store {
     this.d.exec(DDL);
     this.d.exec("BEGIN IMMEDIATE");
     try {
-      if (!this.d.prepare(MINER_PRESENT.sqlite).get()) this.d.exec(MINER_COLUMN);
+      for (const c of ADDED_COLUMNS) if (!this.d.prepare(columnPresent(this.backend, c)).get()) this.d.exec(addColumn(c));
       this.d.exec(MINER_FILL);
       for (const q of totalsRebuildSql(this.backend)) this.d.exec(q);
       this.d.exec("COMMIT");
@@ -426,8 +433,9 @@ class PgStore implements Store {
       await c.query(`CREATE SCHEMA IF NOT EXISTS ${this.schemaSafe}`);
       await c.query(`SET search_path TO ${this.schemaSafe}`);
       await bootTx(c, schemaSql(this.backend), broken);
-      const addColumn = (await c.query(MINER_PRESENT.postgres)).rowCount ? [] : [MINER_COLUMN];
-      await bootTx(c, [...addColumn, MINER_FILL], broken);
+      const absent: string[] = [];
+      for (const col of ADDED_COLUMNS) if (!(await c.query(columnPresent(this.backend, col))).rowCount) absent.push(addColumn(col));
+      await bootTx(c, [...absent, MINER_FILL], broken);
       if ((await c.query(UTXO_STATS_EMPTY)).rowCount) await bootTx(c, ["ANALYZE outputs"], broken);
       await bootTx(c, totalsRebuildSql(this.backend), broken);
     });
