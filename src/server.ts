@@ -17,7 +17,7 @@ import { indexedHeight, lastNodeTipHeight, currentAuthorHold } from "./indexer.j
 import { sseHandler, attachWs } from "./stream.js";
 import { addressKeys, exposure } from "./keys.js";
 import { currentKeyCheck } from "./keycheck.js";
-import { keyLocktimesUnknown } from "./locktime-fill.js";
+import { keyLocktimeUnknownCount, keyLocktimesUnknown } from "./locktime-fill.js";
 
 const TXID = /^0x[0-9a-f]{64}$/;
 const ADDR = /^0x[0-9a-f]{40}$/;
@@ -283,9 +283,11 @@ export function buildApp() {
       records_unreadable: r.keys.unreadable,
     });
   }));
-  const exposureByTip = analytics.memoByTip(() => exposure(CFG.keyRules));
+  // Keyed by the count of key topic rows without a locktime as well as the tip: a fill, by this process or another,
+  // changes the census at the same tip, and only ever lowers that count.
+  const exposureByTip = analytics.memoByTip((_unknownLocktimes: number) => exposure(CFG.keyRules));
   app.get("/exposure", h(async (_req, res) => {
-    const e = await exposureByTip();
+    const e = await exposureByTip(await keyLocktimeUnknownCount());
     return e ? res.json(e) : res.status(503).json({ error: "index not ready" });
   }));
 

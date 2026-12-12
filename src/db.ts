@@ -105,7 +105,10 @@ const ADDED_COLUMNS = [
 const columnPresent = (backend: Store["backend"], c: (typeof ADDED_COLUMNS)[number]): string => backend === "sqlite"
   ? `SELECT 1 AS present FROM pragma_table_info('${c.table}') WHERE name = '${c.column}'`
   : `SELECT 1 AS present FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '${c.table}' AND column_name = '${c.column}'`;
-const addColumn = (c: (typeof ADDED_COLUMNS)[number]): string => `ALTER TABLE ${c.table} ADD COLUMN ${c.column} ${c.type}`;
+// Postgres: two starts can both find the column absent; IF NOT EXISTS lets the second ALTER pass. SQLite has no such
+// clause, and its start adds the column inside one BEGIN IMMEDIATE, which a second process waits for.
+const addColumn = (backend: Store["backend"], c: (typeof ADDED_COLUMNS)[number]): string =>
+  `ALTER TABLE ${c.table} ADD COLUMN ${backend === "postgres" ? "IF NOT EXISTS " : ""}${c.column} ${c.type}`;
 const OUTPUT0_ADDR = "(SELECT o.addr FROM outputs o WHERE o.txid = txs.txid AND o.vout = 0)";
 const MINER_FILL = `UPDATE txs SET miner = ${OUTPUT0_ADDR}, signer = ${OUTPUT0_ADDR} WHERE coinbase = 1 AND miner IS NULL`;
 // blocks.version is BIGINT (u32 in the codec; int4 overflowed on pg and wedged writeBlock). A Postgres
@@ -250,7 +253,7 @@ class SqliteStore implements Store {
     this.d.exec(DDL);
     this.d.exec("BEGIN IMMEDIATE");
     try {
-      for (const c of ADDED_COLUMNS) if (!this.d.prepare(columnPresent(this.backend, c)).get()) this.d.exec(addColumn(c));
+      for (const c of ADDED_COLUMNS) if (!this.d.prepare(columnPresent(this.backend, c)).get()) this.d.exec(addColumn(this.backend, c));
       this.d.exec(MINER_FILL);
       for (const q of totalsRebuildSql(this.backend)) this.d.exec(q);
       this.d.exec("COMMIT");
@@ -434,7 +437,7 @@ class PgStore implements Store {
       await c.query(`SET search_path TO ${this.schemaSafe}`);
       await bootTx(c, schemaSql(this.backend), broken);
       const absent: string[] = [];
-      for (const col of ADDED_COLUMNS) if (!(await c.query(columnPresent(this.backend, col))).rowCount) absent.push(addColumn(col));
+      for (const col of ADDED_COLUMNS) if (!(await c.query(columnPresent(this.backend, col))).rowCount) absent.push(addColumn(this.backend, col));
       await bootTx(c, [...absent, MINER_FILL], broken);
       if ((await c.query(UTXO_STATS_EMPTY)).rowCount) await bootTx(c, ["ANALYZE outputs"], broken);
       await bootTx(c, totalsRebuildSql(this.backend), broken);

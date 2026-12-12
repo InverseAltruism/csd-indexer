@@ -14,17 +14,20 @@ unknown locktime until this release runs again and fills the key topic's.
 - Each proposal's transaction locktime (a u32) is stored. A locktime the node gives that is not a u32 is stored as
   unknown.
 - The key map folds each key topic row with its own locktime, where it used 0 for every row. A key topic row whose
-  locktime is unknown, at or above the height key records count from (K), may be the record that binds its author: the
-  address's records are then counted in `records_unreadable` on `/key/:a` and `/exposure`, and its `key` is null. Below
-  K, or while K is unset, no record counts whatever its locktime. This release is ready for a key record rule that
-  counts a record only when its transaction's locktime is K; the pinned csd-light does not apply that rule yet.
+  locktime is unknown, at or above the height key records count from (K), may be the record that binds its author,
+  whatever its payload reads as: the address's records are then counted in `records_unreadable` on `/key/:a` and
+  `/exposure`, and its `key` is null. Below K, or while K is unset, no record counts whatever its locktime. This
+  release is ready for a key record rule that counts a record only when its transaction's locktime is K; the pinned
+  csd-light does not apply that rule yet.
 - `GET /key/:a`: each entry of `records` gains `locktime`, the record's transaction locktime as stored, or null where
   it is unknown. Every other field is unchanged.
 - `GET /proposal/:id`, `GET /domain/:d/proposals` and the `/proposals` feed answer the fields they answered before and
   no locktime.
+- `/exposure` shows a fill at once, also one another process made.
+- Two starts over a database without the column both complete on Postgres.
 - `/health` gains `key_locktime_unknown`. `keyCheck.compared.authors_total` is documented as the addresses that
   authored a proposal in the key topic, a key record or not, which is what it counts.
-- `test/proposal-locktime.test.ts`.
+- `test/proposal-locktime.test.ts`, `test/pg-add-column.test.ts`.
 
 ## 0.3.23
 

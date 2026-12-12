@@ -82,36 +82,37 @@ const locktimeUnknown = (r: KeyTopicRow, rules: KeyRecordRules): boolean =>
  * fold reads and writes only the author's entry, so this equals one fold over all rows, and a record "binds" when the
  * fold reports it set the author's binding. Every row is folded; only the first `recordsMax` records of each address
  * are kept as views. A row the fold refuses alone (a payload_hash that is not 32 bytes, which our node never prints) is
- * counted in `unreadable` and left out, so it takes no other record down with it. A key record row whose locktime is
- * unknown at or above K may be the record that binds, so its address's fold is refused as a whole: its records are
- * counted unreadable and its key is unknown (null), as for rows out of chain order.
+ * counted in `unreadable` and left out, so it takes no other record down with it. A key topic row whose locktime is
+ * unknown at or above K may be the record that binds, whatever its payload reads as, so its address's fold is refused
+ * as a whole: its records are counted unreadable and its key is unknown (null), as for rows out of chain order.
  */
 export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, recordsMax = Number.POSITIVE_INFINITY): Map<string, AddressKeys> {
   const out = new Map<string, AddressKeys>();
   type Run = { entries: KeyRecordEntry[]; views: Map<KeyRecordEntry, KeyRecordView>; unknown: number };
   const runs = new Map<string, Run>();
+  const runOf = (address: string): Run => {
+    const run: Run = runs.get(address) ?? { entries: [], views: new Map(), unknown: 0 };
+    runs.set(address, run);
+    out.set(address, out.get(address) ?? noKeys());
+    return run;
+  };
   for (const r of rows) {
+    // Before any test of the payload: whatever its payload reads as, the row's transaction is unknown.
+    if (locktimeUnknown(r, rules)) { runOf(r.address).unknown++; continue; }
     const tx = payloadTx(r);
     const entry: KeyRecordEntry = { tx, txid: r.txid, author: r.address, height: Number(r.height), pos: Number(r.pos) };
-    const unknown = locktimeUnknown(r, rules);
     let commitment: string | null;
     try {
       commitment = keyRecordCommitment(tx);
       if (commitment === null) continue;
-      if (!unknown) applyKeyRecords(emptyKeyRecordState(), [entry], rules);
+      applyKeyRecords(emptyKeyRecordState(), [entry], rules);
     } catch {
       const keys = out.get(r.address) ?? noKeys();
       keys.unreadable++;
       out.set(r.address, keys);
       continue;
     }
-    const run: Run = runs.get(r.address) ?? { entries: [], views: new Map(), unknown: 0 };
-    runs.set(r.address, run);
-    if (unknown) {
-      run.unknown++;
-      out.set(r.address, out.get(r.address) ?? noKeys());
-      continue;
-    }
+    const run = runOf(r.address);
     run.entries.push(entry);
     const keys = out.get(r.address) ?? noKeys();
     out.set(r.address, keys);

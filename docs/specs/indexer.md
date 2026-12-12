@@ -228,9 +228,12 @@ Locktime fill (`fillKeyLocktimes`), awaited after each sync pass, between passes
 whose `proposals.locktime` is NULL, at most `FILL_HEIGHTS_MAX` (32) a pass in height order, each block read with
 `rpc.blockByHeight` and compared with the hash the index holds at that height; one `UPDATE` per row sets its locktime
 only while that hash is still stored there. A busy node, no block or another hash ends the pass, and the next pass
-asks again; a block that does not hold the row's transaction with a u32 locktime leaves the row NULL, and the process
-does not ask about that height again (a restart does). `/health` `key_locktime_unknown` is the count after the last
-pass. `/key/:a` shows a fill at once; `/exposure` is memoized per tip and shows it from the next block.
+asks again; a block that does not hold the row's transaction with a u32 locktime leaves the row NULL (a null or
+malformed entry of the block's transaction list is passed over), and the process does not ask about that height again
+while the index holds the same block there: a restart, or another block at the height the pass last read (a
+reorganization), starts again from the bottom. `/health` `key_locktime_unknown` is the count after the last pass.
+`/key/:a` shows a fill at once; `/exposure` is memoized per tip and per count of key topic rows without a locktime,
+which only a fill lowers at one tip, so it shows a fill at once too, one another process made included.
 
 ## 4. API: maintainer notes
 
@@ -411,8 +414,8 @@ row NULL, never 0 (`db.ts` `ADDED_COLUMNS`); the fill (section 3) sets the key t
 of other domains stay NULL, which nothing reads: the proposal routes serve the proposal fields by name and leave the
 locktime out, so an index that ran an older release answers them as a fresh one does. `/key/:a` serves each listed
 record's `locktime`, null for a row the fill has not read yet (`test/proposal-locktime.test.ts`). The fold is
-handed each row's locktime. A key record row whose locktime is NULL at or above K, with K set, may be the record that
-binds its author: the address's fold is refused as a whole, as for rows out of chain order, so its records count in
+handed each row's locktime. A key topic row whose locktime is NULL at or above K, with K set, may be the record that
+binds its author, whatever its payload reads as (the test comes before any test of the payload): the address's fold is refused as a whole, as for rows out of chain order, so its records count in
 `records_unreadable` and its key is null, and the explorer says it could not check. Below K, or with K unset, no
 record counts whatever its locktime, and such a row is folded as 0.
 Folding each author's rows apart equals one fold over every row, because the rule reads and writes only the author's
