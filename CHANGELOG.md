@@ -11,8 +11,8 @@ Rollback is a checkout of the release before.
   `/analytics/miners?window=1d`. The `points` argument is ignored on `all`. Before, `all` was split into `points`
   equal buckets, so each point averaged a longer stretch as the chain grew and the last one lagged the current rate.
 - `1d`, `7d` and `30d` are unchanged: `points` equal buckets, 1 to 200, default 56.
-- The `all` answer reads one block row per day of chain by primary key, 226 at height 161,596 for a chain indexed from height 0.
-  `test/analytics-series.test.ts`.
+- The `all` answer reads one block row per day of chain by primary key, 226 at height 161,596 for a chain indexed from
+  height 0. `test/analytics-series.test.ts`.
 
 ## 0.3.22
 

@@ -116,8 +116,8 @@ or later).
   key: on `1d`, `7d` and `30d` at most 201 for 1 to 200 equal buckets, so a tip's memo holds at most 3 x 200 such
   entries; on `all` the buckets are 720-block steps counted back from the tip, `points` is not keyed, and its one
   entry reads about n/720 + 1 rows of an n-block chain, an IN list that grows by about 365 parameters a chain year,
-  far under the bind limit of either engine (`test/analytics-series.test.ts`). `/analytics/payouts` keeps the same cache per asked address under a fixed count
-  (section 4).
+  far under the bind limit of either engine (`test/analytics-series.test.ts`). `/analytics/payouts` keeps the same
+  cache per asked address under a fixed count (section 4).
 - `src/keys.ts`: the key map (section 5, Key map), folded on read from `proposals` rows; `/key/:a` and `/exposure`.
 - `src/keycheck.ts`: the comparison of the key map with the node's `/key`, run by `cli.ts run` between sync passes
   (section 5, Key map).
