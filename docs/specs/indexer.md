@@ -386,8 +386,10 @@ Determinism deps. csd-codec, csd-crypto and csd-light are exact-pinned in `packa
 determinism fork seam across the ecosystem. A dep bump must also move `version`, so one version string never denotes
 two determinism-dep sets.
 
-Key map. A key record is a Propose in csd-codec's `KEY_RECORD_DOMAIN` whose text is exactly `KEY_RECORD_URI` and whose
-expiry fits 32 bits (csd-light `keyRecordCommitment`); its author is the row's `proposer`, the owner of the coin input 0
+Key map. A key record is a Propose in csd-codec's `KEY_RECORD_DOMAIN` whose text is exactly `KEY_RECORD_URI`, whose
+expiry fits 32 bits and whose transaction carries K in its locktime (csd-light `keyRecordCommitment(tx, K)`; with K
+unset there is none). Every row of that shape whatever its locktime (`keyRecordShapeCommitment`) is an entry of the
+fold, as csd-light's `applyKeyRecords` reads them, and only key records are listed in `/key/:a`; its author is the row's `proposer`, the owner of the coin input 0
 spends (Authors, above), and it has a place at each height and position a block holds it: its `txs` row's and every
 `tx_repeats` row's. A record is held twice when it spent a coinbase output that a repeated coinbase made again; the
 node counts it at its first place only, and so does the map, which gives the fold every place with the row's txid
@@ -396,8 +398,8 @@ rows come only from repeated coinbases and what spends them, which only miners m
 `idx_prop_domain_proposer` (`proposals(domain, proposer, height)`, `KEY_INDEX_DDL`, built at start like every index)
 and a key lookup in `txs` per row (`test/key-plan.test.ts` pins the plan on both backends). `/key/:a` folds every
 record of the address and lists the first `KEY_RECORDS_MAX` (1,000), with `records_total` and `records_cut`;
-`/exposure` folds the whole topic and keeps no record list. A row the fold refuses alone (csd-light's `keyRecordCommitment`
-throws on a `payload_hash` that is not 32 bytes, which our node never writes: it is a 32-byte array printed as 0x
+`/exposure` folds the whole topic and keeps no record list. A row the fold refuses alone (csd-light's
+`keyRecordShapeCommitment` throws on a `payload_hash` that is not 32 bytes, which our node never writes: it is a 32-byte array printed as 0x
 and 64 hex digits; the fold refuses a txid that is not 0x and 64 hex digits) is counted as `records_unreadable` and left out, so it takes no other record or route down
 (`test/key-map.test.ts`). `src/rpc.ts` `blockByHeight` lowercases a transaction's txid, its inputs' txids and an
 attestation's `proposal_id`, so the store compares and joins ids as one text (`test/txid-case.test.ts`). `src/keys.ts` reads the places of the domain's rows in
@@ -413,16 +415,17 @@ map has beyond the payload is `proposals.locktime`, each Propose's transaction l
 row NULL, never 0 (`db.ts` `ADDED_COLUMNS`); the fill (section 3) sets the key topic's rows from the node, and the rows
 of other domains stay NULL, which nothing reads: the proposal routes serve the proposal fields by name and leave the
 locktime out, so an index that ran an older release answers them as a fresh one does. `/key/:a` serves each listed
-record's `locktime`, null for a row the fill has not read yet (`test/proposal-locktime.test.ts`). The fold is
+record's `locktime`, which is K, since only a key record is listed (`test/proposal-locktime.test.ts`). The fold is
 handed each row's locktime. A key topic row whose locktime is NULL at or above K, with K set, may be the record that
-binds its author, whatever its payload reads as (the test comes before any test of the payload): the address's fold is refused as a whole, as for rows out of chain order, so its records count in
-`records_unreadable` and its key is null, and the explorer says it could not check. Below K, or with K unset, no
-record counts whatever its locktime, and such a row is folded as 0.
+binds its author, whatever its payload reads as (the test comes before any test of the payload): the address's fold
+is refused as a whole, as for rows out of chain order, so its records count in `records_unreadable` and its key is
+null, and the explorer says it could not check. Below K, or with K unset, no record counts whatever its locktime, and
+such a row is folded as 0, which is no key record.
 Folding each author's rows apart equals one fold over every row, because the rule reads and writes only the author's
 entry; a record `binds` when the fold reports through `onBind` that it set the author's binding, and the commitments an
-address has had are its records that bind. The fold takes a transaction and reads only its payload and its txid; the
-index holds no transaction bytes, so the fold gets a transaction built from the payload alone and a binding's txid is
-the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases through `rpc.blockByHeight`,
+address has had are its records that bind. The fold takes a transaction and reads only its payload, its locktime and
+its txid; the index holds no transaction bytes, so the fold gets a transaction built from the payload and the row's
+locktime, and a binding's txid is the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases through `rpc.blockByHeight`,
 `writeBlock` and the fold, and the refused rule pairs through a start; `test/key-map.test.ts` runs a chain through
 `syncOnce`, the routes, a reorganization and `/exposure`; `test/key-map-floor.test.ts` a record with no author.
 

@@ -1,10 +1,12 @@
 // The key map: which key commitment each address is bound to, read from the index's own rows. A key record is a
-// Propose in csd-codec's KEY_RECORD_DOMAIN, so its row is in `proposals` (author `proposer`, the owner of the coin input
-// 0 spends) at its txs position; the rule is csd-light's applyKeyRecords with K and H from CFG.keyRules. Nothing is
+// Propose in csd-codec's KEY_RECORD_DOMAIN whose transaction carries K in its locktime, so its row is in `proposals`
+// (author `proposer`, the owner of the coin input 0 spends) at its txs position; the rule is csd-light's applyKeyRecords with K and H from CFG.keyRules. Nothing is
 // stored apart: the map is folded from those rows on read, so an unwind, a replay and a change of K or H at a restart
 // each give the map a fresh index would.
 import { KEY_RECORD_DOMAIN, type Tx } from "@inversealtruism/csd-codec";
-import { applyKeyRecords, emptyKeyRecordState, keyRecordCommitment, type KeyRecordEntry, type KeyRecordRules } from "@inversealtruism/csd-light";
+import {
+  applyKeyRecords, emptyKeyRecordState, keyRecordCommitment, keyRecordShapeCommitment, type KeyRecordEntry, type KeyRecordRules,
+} from "@inversealtruism/csd-light";
 import { store, snapshot } from "./db.js";
 import { amt, tipRow } from "./queries.js";
 
@@ -103,8 +105,8 @@ export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, re
     const entry: KeyRecordEntry = { tx, txid: r.txid, author: r.address, height: Number(r.height), pos: Number(r.pos) };
     let commitment: string | null;
     try {
-      commitment = keyRecordCommitment(tx);
-      if (commitment === null) continue;
+      if (keyRecordShapeCommitment(tx.app) === null) continue;
+      commitment = keyRecordCommitment(tx, rules.keyRecordsFrom);
       applyKeyRecords(emptyKeyRecordState(), [entry], rules);
     } catch {
       const keys = out.get(r.address) ?? noKeys();
@@ -116,6 +118,8 @@ export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, re
     run.entries.push(entry);
     const keys = out.get(r.address) ?? noKeys();
     out.set(r.address, keys);
+    // Every row of a key record's shape is a fold entry (the fold's own reading); only a key record is listed.
+    if (commitment === null) continue;
     if (keys.recordsTotal++ < recordsMax) {
       const view: KeyRecordView = {
         commitment, txid: r.txid, height: entry.height, pos: entry.pos, binds: false, locktime: r.locktime == null ? null : Number(r.locktime),

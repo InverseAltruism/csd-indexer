@@ -139,14 +139,17 @@ The extras:
 - `GET /key/:a`: the address's binding in the shape of the node's `/key` (`ok`, `address`, `tip`, `tip_height`,
   `key_records_from`, `key: { commitment, txid, height }` or null), with `pq_height`; `records`, the key records the
   address authored in chain order, `[{ commitment, txid, height, pos, binds, locktime }]`, at most the first 1,000,
-  where `locktime` is the record's transaction locktime as stored, or null where the indexer has not stored it;
+  where `locktime` is the record's transaction locktime as stored (K for every listed record; the field is null only
+  for a row whose locktime the indexer has not stored, which it does not list);
   `records_total`, how many it authored; `records_cut`, true when `records` stops before the last; and
   `records_unreadable`, how many of the address's rows in the topic could not be read as a key record (a
   `payload_hash` that is not 32 bytes, which a node never writes), each left out. `key` is folded from every readable
   record, listed or not. A row in the topic whose transaction locktime the indexer has not stored (one an older
   release wrote, until the fill reads it from the node) at or above K may be a record that binds: the address's
   records are then all counted in `records_unreadable` and left out, and `key` is null. A key record is a proposal in
-  the domain `csd.key` whose text is exactly `slh-dsa-sha2-128s` and whose expiry fits 32 bits; `binds` says whether it
+  the domain `csd.key` whose text is exactly `slh-dsa-sha2-128s`, whose expiry fits 32 bits and whose transaction
+  carries K in its locktime (with K unset there is none); a proposal of that shape with another locktime is no key
+  record, binds nothing and is not listed; `binds` says whether it
   set the binding under `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`: from K the first record binds, a later one before
   H changes nothing, and from H each record replaces the binding; a record below K, or any record while K is unset,
   binds nothing. A record that blocks hold twice (it spent a coinbase output that a repeated coinbase made again) is

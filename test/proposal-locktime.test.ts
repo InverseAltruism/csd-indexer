@@ -14,10 +14,6 @@ import { spyStore } from "./_store-spy.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
 
-// The rule that a key record counts only with K in its transaction's locktime is csd-light's, from the release that
-// carries it (npm window 6). Set this to true with that re-pin: the tests below that need the rule then run.
-const LOCKTIME_RULE_PINNED = false;
-const NEEDS_RULE = LOCKTIME_RULE_PINNED ? false : "needs csd-light with the key record locktime rule; on at the re-pin (LOCKTIME_RULE_PINNED)";
 
 let CHAIN: Blk[] = [];
 let blockReads = 0;
@@ -125,14 +121,13 @@ test("a key record row of unknown locktime at or above K is unreadable and leave
   const e = (await get("/exposure")).body;
   assert.equal(e.bound.addresses, 0);
   assert.equal(e.records_unreadable, 5);
-  // Below K, or with K unset, a locktime decides nothing: an unknown one is no unreadable row. The pinned csd-light lists
-  // every row of a key record's shape; with the rule only a transaction with K in its locktime is a key record, so an
-  // unknown one folded as 0, or any row while K is unset, is not listed.
+  // Below K, or with K unset, a locktime decides nothing: an unknown one is no unreadable row. Only a transaction with K
+  // in its locktime is a key record, so an unknown one folded as 0, or any row while K is unset, is not listed.
   const rows = await keyTopicRows([A]);
   const below = foldKeys(rows.filter((r) => Number(r.height) < K), { keyRecordsFrom: K, pqHeight: 6 }).get(A)!;
-  assert.deepEqual([below.key, below.unreadable, below.records.length], [null, 0, LOCKTIME_RULE_PINNED ? 0 : 1]);
+  assert.deepEqual([below.key, below.unreadable, below.records.length], [null, 0, 0]);
   const unset = foldKeys(rows, { keyRecordsFrom: null, pqHeight: null }).get(A)!;
-  assert.deepEqual([unset.key, unset.unreadable, unset.records.length], [null, 0, LOCKTIME_RULE_PINNED ? 0 : 2]);
+  assert.deepEqual([unset.key, unset.unreadable, unset.records.length], [null, 0, 0]);
   // HAPPY PATH: the same rows with their locktimes known bind.
   const known = foldKeys(rows.map((r) => ({ ...r, locktime: K })), { keyRecordsFrom: K, pqHeight: 6 }).get(A)!;
   assert.deepEqual(known.key, { commitment: id("pl-key-a3"), txid: RA3.txid, height: 3 });
@@ -197,24 +192,22 @@ test("the fold is handed each row's own locktime", async () => {
     [[RA1.txid, K], [RA3.txid, K], [RB3.txid, K], [RC4.txid, 0], [RC5.txid, 0xffff_ffff]]);
 });
 
-test("/key/:a serves each record's stored locktime, null where it is unknown; every other field as before", async () => {
+test("/key/:a serves each listed record's stored locktime; a row of unknown locktime is not listed; every other field as before", async () => {
   const ra1 = { commitment: id("pl-key-a1"), txid: RA1.txid, height: 1, pos: 1, binds: false };
   const ra3 = { commitment: id("pl-key-a3"), txid: RA3.txid, height: 3, pos: 1, binds: true };
   const known = (await get(`/key/${A}`)).body;
   assert.deepEqual(known.records, [{ ...ra1, locktime: K }, { ...ra3, locktime: K }]);
-  assert.deepEqual((await get(`/key/${C}`)).body.records.map((r: { locktime: unknown }) => r.locktime),
-    LOCKTIME_RULE_PINNED ? [] : [0, 0xffff_ffff], "the largest u32 as stored");
-  // A row an older release wrote, below K: listed with an unknown locktime under the pinned csd-light; with the rule it
-  // is no key record and is not listed.
+  assert.deepEqual((await get(`/key/${C}`)).body.records, [], "records with 0 and 2^32 - 1 in their locktime are no key records");
+  // A row an older release wrote, below K: no key record, not listed.
   await store().run("UPDATE proposals SET locktime = NULL WHERE txid = ?", RA1.txid);
   const unknown = (await get(`/key/${A}`)).body;
-  assert.deepEqual(unknown.records, LOCKTIME_RULE_PINNED ? [{ ...ra3, locktime: K }] : [{ ...ra1, locktime: null }, { ...ra3, locktime: K }]);
+  assert.deepEqual(unknown.records, [{ ...ra3, locktime: K }]);
   assert.deepEqual(unknown.key, known.key, "HAPPY PATH: the binding is unchanged");
   await store().run("UPDATE proposals SET locktime = ? WHERE txid = ?", K, RA1.txid);
 });
 
 // The rule itself (csd-light): only a record with K in its locktime binds. C's two records carry 0 and 2^32 - 1.
-test("a csd.key row with locktime 0 at or above K binds nobody; C is not bound", { skip: NEEDS_RULE }, async () => {
+test("a csd.key row with locktime 0 at or above K binds nobody; C is not bound", async () => {
   const c = (await get(`/key/${C}`)).body;
   assert.equal(c.key, null);
   assert.equal(c.records_unreadable, 0);
@@ -222,7 +215,7 @@ test("a csd.key row with locktime 0 at or above K binds nobody; C is not bound",
   assert.equal((await exposure({ keyRecordsFrom: K, pqHeight: 6 }))!.bound.addresses, 2, "A and B");
 });
 
-test("HAPPY PATH under the rule: a key record with K in its locktime binds", { skip: NEEDS_RULE }, async () => {
+test("HAPPY PATH under the rule: a key record with K in its locktime binds", async () => {
   assert.deepEqual((await get(`/key/${A}`)).body.key, { commitment: id("pl-key-a3"), txid: RA3.txid, height: 3 });
   assert.deepEqual((await get(`/key/${B}`)).body.key, { commitment: id("pl-key-b3"), txid: RB3.txid, height: 3 });
 });

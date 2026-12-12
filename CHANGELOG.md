@@ -13,14 +13,17 @@ unknown locktime until this release runs again and fills the key topic's.
 
 - Each proposal's transaction locktime (a u32) is stored. A locktime the node gives that is not a u32 is stored as
   unknown.
-- The key map folds each key topic row with its own locktime, where it used 0 for every row. A key topic row whose
-  locktime is unknown, at or above the height key records count from (K), may be the record that binds its author,
-  whatever its payload reads as: the address's records are then counted in `records_unreadable` on `/key/:a` and
-  `/exposure`, and its `key` is null. Below K, or while K is unset, no record counts whatever its locktime. This
-  release is ready for a key record rule that counts a record only when its transaction's locktime is K; the pinned
-  csd-light does not apply that rule yet.
-- `GET /key/:a`: each entry of `records` gains `locktime`, the record's transaction locktime as stored, or null where
-  it is unknown. Every other field is unchanged.
+- The key map reads with csd-light 0.1.34's rule: a key record counts only when its transaction carries K, the height
+  key records count from, in its locktime. A proposal of a key record's shape with another locktime binds nobody at
+  any height and is not listed on `/key/:a`; with K unset no proposal is a key record. The map folds each key topic
+  row with its own locktime, where it used 0 for every row. A key topic row whose locktime is unknown, at or above K,
+  may be the record that binds its author, whatever its payload reads as: the address's records are then counted in
+  `records_unreadable` on `/key/:a` and `/exposure`, and its `key` is null. Below K no record counts whatever its
+  locktime.
+- `GET /key/:a`: each entry of `records` gains `locktime`, the record's transaction locktime as stored, which is K for
+  every listed record. Every other field is unchanged.
+- Dependencies, exact: csd-codec 0.1.23, csd-crypto 0.1.26, csd-light 0.1.34 (with csd-client 0.1.27 under it), and
+  csd-vectors 0.1.20 for the tests.
 - `GET /proposal/:id`, `GET /domain/:d/proposals` and the `/proposals` feed answer the fields they answered before and
   no locktime.
 - `/exposure` shows a fill at once, also one another process made.
