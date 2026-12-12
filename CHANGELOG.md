@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.24
+
+Operator: a schema change that applies itself. The first start adds the column `proposals.locktime` (an `ALTER TABLE
+... ADD COLUMN`, no default, so no row is rewritten) and leaves every existing row's value unknown; nothing fills it.
+Such rows lie below K, where no record counts whatever its locktime. An index upgraded from a release before 0.3.24
+after K is named reindexes from empty. `npm ci` is needed: the dependencies moved. Every other answer is as in 0.3.23.
+Rollback is a checkout of the release before: it keeps the column, its `/proposal/:id` and `/domain/:d/proposals` then
+carry a `locktime` field (they select every column), and the rows it writes have an unknown locktime.
+
+- Each proposal's transaction locktime (a u32) is stored. A locktime the node gives that is not a u32 is stored as
+  unknown.
+- The key map reads with csd-light 0.1.34's rule: a key record counts only when its transaction carries K, the height
+  key records count from, in its locktime. A proposal of a key record's shape with another locktime binds nobody at
+  any height and is not listed on `/key/:a`; with K unset no proposal is a key record. The map folds each key topic
+  row with its own locktime, where it used 0 for every row. A key topic row whose locktime is unknown, at or above K,
+  may be the record that binds its author, whatever its payload reads as: the address's records are then counted in
+  `records_unreadable` on `/key/:a` and `/exposure`, and its `key` is null. Below K no record counts whatever its
+  locktime.
+- `GET /key/:a`: each entry of `records` gains `locktime`, the record's transaction locktime as stored, which is K for
+  every listed record. Every other field is unchanged.
+- Dependencies, exact: csd-codec 0.1.23, csd-crypto 0.1.26, csd-light 0.1.34 (with csd-client 0.1.27 under it), and
+  csd-vectors 0.1.20 for the tests.
+- `GET /proposal/:id`, `GET /domain/:d/proposals` and the `/proposals` feed answer the fields they answered before and
+  no locktime.
+- Two starts over a database without the column both complete on Postgres.
+- `keyCheck.compared.authors_total` is documented as the addresses that
+  authored a proposal in the key topic, a key record or not, which is what it counts.
+- `test/proposal-locktime.test.ts`, `test/pg-add-column.test.ts`.
+
 ## 0.3.23
 
 Operator: a code change only; no schema change, nothing to migrate. Every other answer and stored row is as in 0.3.22.

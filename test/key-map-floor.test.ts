@@ -10,7 +10,7 @@ import { listenLocal } from "./_server.js";
 const X = "0x" + "d4".repeat(20), Y = "0x" + "e6".repeat(20);
 const rec = (tag: string, prev: string, commitment: string): Tx => ({
   txid: id(tag), inputs: [{ prev_txid: prev, vout: 0 }], outputs: [{ script_pubkey: Y, value: 1 }],
-  app: { type: "Propose", domain: "csd.key", payload_hash: commitment, uri: "slh-dsa-sha2-128s", expires_epoch: 5 },
+  locktime: 1, app: { type: "Propose", domain: "csd.key", payload_hash: commitment, uri: "slh-dsa-sha2-128s", expires_epoch: 5 },
 });
 const cb = (tag: string, to: string): Tx => ({ txid: id(`floor-cb-${tag}`), inputs: [], outputs: [{ script_pubkey: to, value: 50 }] });
 const C0 = cb("0", X), C2 = cb("2", X);

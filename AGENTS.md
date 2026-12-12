@@ -131,11 +131,16 @@ is a narrative in `docs/incidents/README.md`.
   compares only at the index's tip with a node whose `/rules` names H and whose `/key` names K: an answer that names
   its tip at that tip, one that names none while the node's tip before and after the run is the index's. A busy
   answer is asked again at the next run, never a disagreement. A record held at two places
-  counts at its first place only. A run compares at most `CSD_KEY_CHECK_MAX` addresses with a key record plus the sample, takes at
+  counts at its first place only. A run compares at most `CSD_KEY_CHECK_MAX` addresses with a proposal in the key topic plus the sample, takes at
   most `CSD_KEY_CHECK_BUDGET_MS` of node reads, runs beside the sync loop (never awaited by it), reaches every author
   in turn also when cut short, and when it compares nothing leaves the last comparison; `/key/:a` lists at most 1,000
   records and folds them all. A row the fold cannot read is counted (`records_unreadable`) and left out, never a 500.
-  `test/key-map*.test.ts`, `test/key-check*.test.ts`, `test/key-plan.test.ts`.
+  A key record carries K in its transaction's locktime (csd-light's rule); a row of the shape with another locktime
+  binds nobody and is not listed. The fold is handed each row's stored locktime (`proposals.locktime`, a u32). A row with none (NULL: an older
+  release wrote it; never defaulted to 0) at or above K leaves its address's key unknown and its records unreadable;
+  an index upgraded across K from a release before 0.3.24 reindexes from empty. `/key/:a` serves each listed record's
+  locktime (K); the proposal routes serve none.
+  `test/key-map*.test.ts`, `test/key-check*.test.ts`, `test/key-plan.test.ts`, `test/proposal-locktime.test.ts`.
 - First occurrence: a txid has one row in `txs`, `proposals` and `attestations`, and its outputs one row each, at the
   lowest height and position the indexed chain holds it (csd-sdk `packages/cairnx/CONVENTION.md` section 32). A later
   occurrence writes one `tx_repeats` row and nothing else, and an output keeps its first spender. Block tx lists read

@@ -50,7 +50,7 @@ test("one address's key records: a seek on idx_prop_domain_proposer and on txs' 
 test("20,000 key records of one address fold in one pass: the newest binds, each listed record binds, under 5 s", () => {
   const n = 20_000, rows = Array.from({ length: n }, (_, i) => ({
     txid: "0x" + hex(i + 1, 64), address: ONE, domain: "csd.key", payload_hash: "0x" + hex(n + i, 64), uri: "slh-dsa-sha2-128s",
-    expires_epoch: 99, height: 2 + Math.floor(i / 1000), pos: 1 + (i % 1000),
+    expires_epoch: 99, height: 2 + Math.floor(i / 1000), pos: 1 + (i % 1000), locktime: 1,
   }));
   const t0 = performance.now();
   const k = foldKeys(rows, { keyRecordsFrom: 1, pqHeight: 2 }, 1000).get(ONE)!;

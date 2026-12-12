@@ -60,7 +60,7 @@ function chainFor(placed: Placed[]): Blk[] {
       const prev = { prev_txid: genesis.txid, vout: spends.get(`${h}:${pos}`)! };
       const p = at.get(pos);
       txs.push(p
-        ? { txid: p.txid, inputs: [{ ...prev, script_sig: p.tx.inputs[0]?.scriptSig } as never], outputs: p.tx.outputs.map((o) => ({ script_pubkey: o.scriptPubkey, value: Number(o.value) })), app: appJson(p.tx.app) }
+        ? { txid: p.txid, locktime: p.tx.locktime, inputs: [{ ...prev, script_sig: p.tx.inputs[0]?.scriptSig } as never], outputs: p.tx.outputs.map((o) => ({ script_pubkey: o.scriptPubkey, value: Number(o.value) })), app: appJson(p.tx.app) }
         : { txid: id(`vectors-filler-${h}-${pos}`), inputs: [prev], outputs: [{ script_pubkey: FILLER, value: 1 }] });
     }
     out.push(blk(h, txs));
@@ -68,13 +68,13 @@ function chainFor(placed: Placed[]): Blk[] {
   return out;
 }
 
-/** The start state's bindings as records at their places, its other seen records at height 1 (below every case's K),
+/** The start state's bindings as records at their places with K in their locktime, its other seen records at height 1 (below every case's K),
  *  then the entries. A seen record keeps the payload and author of the entry that holds it again, if one does. */
 function placedFor(c: Case): Placed[] {
   const template = KEY_RECORD_FOLD_CASES[0]!.entries[0]!.tx;
   const start = c.start.keys.map((k): Placed => ({
     author: k.address, height: k.height, pos: k.pos, txid: k.txid,
-    tx: { ...template, app: { ...(template.app as Extract<VTx["app"], { type: "Propose" }>), payloadHash: k.commitment } },
+    tx: { ...template, locktime: c.rules.keyRecordsFrom ?? 0, app: { ...(template.app as Extract<VTx["app"], { type: "Propose" }>), payloadHash: k.commitment } },
   }));
   const bound = new Set(c.start.keys.map((k) => k.txid));
   const seen = c.start.seen.filter((t) => !bound.has(t)).map((txid, i): Placed => {

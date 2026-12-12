@@ -237,7 +237,11 @@ export async function coinbaseMiners(limit: number): Promise<{ indexed_height: n
 }
 
 // ── CSD-specific (the reason this exists) ──
-export async function proposal(id: string): Promise<any> { return jsonSafe((await store().get("SELECT * FROM proposals WHERE txid=?", id)) ?? null); }
+// The proposal fields the API serves. proposals.locktime is the key map's (src/keys.ts) and is not served: a row an older
+// release wrote holds none, so serving it would make an index that ran that release answer apart from a fresh one.
+const PROPOSAL_FIELDS = ["txid", "domain", "payload_hash", "uri", "expires_epoch", "proposer", "fee", "height", "time"] as const;
+const PROPOSAL_ROW = PROPOSAL_FIELDS.join(", ");
+export async function proposal(id: string): Promise<any> { return jsonSafe((await store().get(`SELECT ${PROPOSAL_ROW} FROM proposals WHERE txid=?`, id)) ?? null); }
 export async function proposalsByDomain(domain: string, limit = 100, from?: number): Promise<any[]> {
   // clamp: callers (e.g. metaprotocol resolvers) may ask for the full domain history:
   // a resolver fed a truncated feed would silently lose its oldest records (deploys!)
@@ -257,10 +261,10 @@ export async function proposalsByDomain(domain: string, limit = 100, from?: numb
   // SUPERSET of what was asked for, never a truncation, and never a new 4xx on a currently-200 public GET.
   if (from !== undefined) {
     const f = Number(from);
-    return jsonSafeAll(await store().all("SELECT * FROM proposals WHERE domain=? AND height>=? ORDER BY height ASC, txid ASC LIMIT ?",
+    return jsonSafeAll(await store().all(`SELECT ${PROPOSAL_ROW} FROM proposals WHERE domain=? AND height>=? ORDER BY height ASC, txid ASC LIMIT ?`,
       domain, heightOk(f) ? f : 0, lim));
   }
-  return jsonSafeAll(await store().all("SELECT * FROM proposals WHERE domain=? ORDER BY height DESC, txid ASC LIMIT ?", domain, lim));
+  return jsonSafeAll(await store().all(`SELECT ${PROPOSAL_ROW} FROM proposals WHERE domain=? ORDER BY height DESC, txid ASC LIMIT ?`, domain, lim));
 }
 export async function attestationsFor(
   proposalId: string,
@@ -341,7 +345,7 @@ export interface FeedQuery { domain: string | null; at: { height: number; hash: 
 export const FEED_DOMAIN_SMALL = FEED_LIMIT_MAX;
 
 type Fragment = { sql: string; params: unknown[] };
-const PROPOSAL_COLS = "p.txid, p.domain, p.payload_hash, p.uri, p.expires_epoch, p.proposer, p.fee, p.height, p.time, t.pos";
+const PROPOSAL_COLS = `${PROPOSAL_FIELDS.map((c) => `p.${c}`).join(", ")}, t.pos`;
 const ATTESTATION_COLS = "a.txid, a.proposal_id, a.attester, a.score, a.confidence, a.fee, a.height, a.time, t.pos";
 
 // One feed's rows after the cursor and at or below the snapshot height, in (height, pos) order, at most `limit`. The

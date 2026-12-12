@@ -30,7 +30,7 @@ const upper = (h: string) => "0x" + h.slice(2).toUpperCase();
 const C: Tx = { txid: id("tc-coinbase"), inputs: [], outputs: [{ script_pubkey: A, value: 50 }] };
 const R: Tx = {
   txid: id("tc-record"), inputs: [{ prev_txid: upper(C.txid), vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
-  app: { type: "Propose", domain: "csd.key", payload_hash: id("tc key"), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+  locktime: 1, app: { type: "Propose", domain: "csd.key", payload_hash: id("tc key"), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
 };
 
 test("a txid in upper case is stored, spent, repeated and answered in lowercase", async () => {

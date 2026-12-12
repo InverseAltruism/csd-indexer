@@ -15,6 +15,12 @@ export function storableText(s: string): string {
   return s.replaceAll("\u0000", "\u0001");
 }
 
+/** A transaction's locktime as the node prints it, a u32; null for anything else, which the store keeps as unknown. */
+export function txLocktime(tx: { locktime?: unknown }): number | null {
+  const v = tx.locktime;
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff ? v : null;
+}
+
 export type AppType = "Propose" | "Attest" | "Coinbase" | "Transfer";
 
 /** Classify a tx by its app field; `isCoinbase` is decided by the caller (pos 0). */
