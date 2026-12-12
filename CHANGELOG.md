@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.23
+
+Operator: a code change only; no schema change, nothing to migrate. Every other answer and stored row is as in 0.3.22.
+Rollback is a checkout of the release before.
+
+- `GET /analytics/series?window=all`: the points are now daily. Each bucket ends at the tip, then 720 blocks (one day
+  at the 120 s target) further back each time; the oldest bucket starts at the chain's first indexed block and may be
+  shorter. The last point is the hashrate over the last 720 blocks, the same figure as `network_hashrate` on
+  `/analytics/miners?window=1d`. The `points` argument is ignored on `all`. Before, `all` was split into `points`
+  equal buckets, so each point averaged a longer stretch as the chain grew and the last one lagged the current rate.
+- `1d`, `7d` and `30d` are unchanged: `points` equal buckets, 1 to 200, default 56.
+- The `all` answer reads one block row per day of chain by primary key, 226 at height 161,596 for a chain indexed from height 0.
+  `test/analytics-series.test.ts`.
+
 ## 0.3.22
 
 Operator: one new read route; no new table, index or column, nothing to migrate. Every other answer and stored row is
