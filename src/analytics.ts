@@ -11,12 +11,16 @@ import { addressStats, amt, tipRow as tipRowCanonical } from "./queries.js";
 import { COIN, workForBits } from "@inversealtruism/csd-codec";
 
 // nominal blocks per window at the 120s target (heights, not wall-time; deterministic)
-const WINDOWS: Record<string, number> = { "1d": 720, "7d": 5040, "30d": 21600 };
+const WINDOWS: Readonly<Record<string, number>> & { readonly "1d": number } = { "1d": 720, "7d": 5040, "30d": 21600 };
+// One nominal day of blocks: the step of the all-time series' buckets (seriesImpl).
+const DAY_BLOCKS = WINDOWS["1d"];
 
 // Public args are canonicalized before they reach the memo key (below), so varying ?window, ?limit or ?points
 // cannot add a scan per tip: an unknown window collapses to "all", the rich list is read once per tip at
 // RICHLIST_MAX and every ?limit is a slice of it. A tip's cache then holds 4 miners entries, one rich list, and at
-// most 4 x 200 series entries, each a read of at most 201 block rows (test/analytics-memo.test.ts). No canonical
+// most 3 x 200 + 1 series entries: a 1d, 7d or 30d entry reads at most 201 block rows by primary key, the one "all"
+// entry (?points does not apply there and is not keyed) about n/720 + 1 rows for an n-block chain
+// (test/analytics-memo.test.ts, test/analytics-series.test.ts). No canonical
 // form bounds the addresses /analytics/payouts is asked about, so its memo holds a fixed number of entries instead
 // (PAYERS_MEMO_MAX, below).
 const normWindow = (w: string): string => (Object.hasOwn(WINDOWS, w) ? w : "all");
@@ -27,7 +31,7 @@ function windowFrom(window: string, tipHeight: number): { window: string; from: 
 }
 const RICHLIST_MAX = 500;
 const normLimit = (limit: number): number => Math.max(1, Math.min(RICHLIST_MAX, Math.floor(Number(limit)) || 100));
-// /analytics/series bucket count: same canonicalize-before-memo rule, [1,200], default 56.
+// /analytics/series bucket count of the 1d, 7d and 30d windows: same canonicalize-before-memo rule, [1,200], default 56.
 const SERIES_POINTS_DEFAULT = 56;
 const SERIES_POINTS_MAX = 200;
 const normPoints = (points: number): number =>
@@ -339,12 +343,15 @@ async function supplyImpl(): Promise<unknown> {
 interface SeriesPoint { t: number; height: number; ghs: number | null; difficulty: number | null; intervalSecs: number | null }
 type SeriesRow = WorkPoint & { height: number | bigint; bits: number | bigint | null };
 
-// Bucket math ported from cairn's netstats rangeStats: the window's n blocks are split into buckets
-// whose end indexes are round(k*(n-1)/B); a point's ghs is the chainwork delta over the time delta
-// from the previous bucket end (the first bucket starts at the window's first block). The window is
-// a contiguous height range (the indexer writes heights in order), so bucket ends are addressed by
-// height and only B+1 rows are read instead of the whole window. B is capped at n-1 so a short
-// window yields no zero-width bucket.
+// A point's ghs is the chainwork delta over the time delta from the previous bucket end (the first
+// bucket starts at the window's first block). 1d, 7d and 30d split the window's n blocks into B equal
+// buckets whose end indexes are round(k*(n-1)/B), B capped at n-1 so a short window yields no
+// zero-width bucket. "all" ends its buckets at to, to-720, to-1440, ... while above from, so the oldest
+// bucket may be shorter and the last point is the rate over the last 720 blocks, the figure
+// /analytics/miners?window=1d gives as network_hashrate. The window is a contiguous height range (the
+// indexer writes heights in order), so bucket ends are addressed by height and only the ends and the
+// start are read. On "all" that IN list grows by about 365 parameters a chain year, far under either
+// engine's bind limit.
 // difficulty = expected hashes for the bucket-end block, workForBits(bits) from csd-codec.
 async function seriesImpl(window: string, points: number): Promise<unknown> {
   const tip = await tipRow();
@@ -354,11 +361,14 @@ async function seriesImpl(window: string, points: number): Promise<unknown> {
   const span = WINDOWS[window];
   const from = span ? Math.max(minH, to - span) : minH;
   const n = to - from + 1;
-  const buckets = n >= 2 ? Math.min(points, n - 1) : 0;
-
   const endHeights: number[] = [];
-  for (let k = 1; k <= buckets; k++) endHeights.push(from + Math.min(n - 1, Math.round((k * (n - 1)) / buckets)));
-  if (!buckets) endHeights.push(to);
+  if (span) {
+    const buckets = n >= 2 ? Math.min(points, n - 1) : 0;
+    for (let k = 1; k <= buckets; k++) endHeights.push(from + Math.min(n - 1, Math.round((k * (n - 1)) / buckets)));
+  } else {
+    for (let h = to; h > from; h -= DAY_BLOCKS) endHeights.unshift(h);
+  }
+  if (!endHeights.length) endHeights.push(to);
   const wanted = [from, ...endHeights];
   const rows = await store().all<SeriesRow>(
     `SELECT height, time, bits, chainwork FROM blocks WHERE height IN (${wanted.map(() => "?").join(",")})`,
@@ -401,7 +411,10 @@ export const richlist = async (limit = 100): Promise<unknown> => {
 };
 export const supply = memoByTip(supplyImpl);
 const seriesMemo = memoByTip(oneView(seriesImpl));
-export const series = (window: string, points = SERIES_POINTS_DEFAULT): Promise<unknown> => seriesMemo(normWindow(window), normPoints(points));
+export const series = (window: string, points = SERIES_POINTS_DEFAULT): Promise<unknown> => {
+  const w = normWindow(window);
+  return seriesMemo(w, w === "all" ? SERIES_POINTS_DEFAULT : normPoints(points));
+};
 // The answer is put together per read, in one view, from the memo's payers of that view's tip (payerAtTip).
 const payoutsView = oneView(payoutsImpl);
 /** What each of `addrs` paid to other addresses in `window`; the route refuses a list that is not 1 to PAYOUT_ADDRS_MAX addresses. */

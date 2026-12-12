@@ -15,7 +15,7 @@ process.env.CSD_INDEX_PG_SCHEMA = "t_series";
 import type { Store } from "../src/db.js";
 import { listenLocal } from "./_server.js";
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
-const { series } = await import("../src/analytics.js");
+const { series, miners } = await import("../src/analytics.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
@@ -73,10 +73,11 @@ test("one-block window: a single point with null ghs and interval, never NaN", a
   assert.doesNotMatch(JSON.stringify(r), /NaN|Infinity/);
 });
 
+// 30d is wider than every fixture chain here, so its window is the whole chain, split into equal buckets.
 test("bucketed ghs / difficulty / interval equal the hand-derived vector", async () => {
   await seedChain(2, 10, 30);
-  const r = (await series("all", 4)) as Series;
-  assert.equal(r.window, "all");
+  const r = (await series("30d", 4)) as Series;
+  assert.equal(r.window, "30d");
   assert.equal(r.from, 10);
   assert.equal(r.to, 30);
   assert.deepEqual(r.points, EXPECTED);
@@ -104,24 +105,24 @@ test("window narrower than the chain: from moves to tip - span, buckets restart 
 
 test("points are clamped to 1..200 and default to 56; fractional floors", async () => {
   await seedChain(4, 10, 800);
-  assert.equal(((await series("all", 1000)) as Series).points.length, 200);
-  assert.equal(((await series("all", 0)) as Series).points.length, 56);
-  assert.equal(((await series("all", Number.NaN)) as Series).points.length, 56);
-  assert.equal(((await series("all", -3)) as Series).points.length, 1);
-  assert.equal(((await series("all", 7.9)) as Series).points.length, 7);
-  assert.equal(((await series("all")) as Series).points.length, 56);
-  const one = ((await series("all", 1)) as Series).points;
+  assert.equal(((await series("30d", 1000)) as Series).points.length, 200);
+  assert.equal(((await series("30d", 0)) as Series).points.length, 56);
+  assert.equal(((await series("30d", Number.NaN)) as Series).points.length, 56);
+  assert.equal(((await series("30d", -3)) as Series).points.length, 1);
+  assert.equal(((await series("30d", 7.9)) as Series).points.length, 7);
+  assert.equal(((await series("30d")) as Series).points.length, 56);
+  const one = ((await series("30d", 1)) as Series).points;
   assert.equal(one.length, 1);
   assert.equal(one[0]!.height, 800);
-  const route = await get("?window=all&points=99999");
+  const route = await get("?window=30d&points=99999");
   assert.equal(route.body.points.length, 200);
-  const junk = await get("?window=all&points=abc");
+  const junk = await get("?window=30d&points=abc");
   assert.equal(junk.body.points.length, 56);
 });
 
 test("unknown window folds to all, including Object.prototype names", async () => {
   await seedChain(5, 10, 30);
-  const all = (await series("all", 4)) as Series;
+  const all = (await series("all")) as Series;
   assert.equal(await series("bogus", 4), all, "folded to the same cached object");
   assert.equal(await series("constructor", 4), all);
   assert.equal(await series("toString", 4), all);
@@ -129,7 +130,7 @@ test("unknown window folds to all, including Object.prototype names", async () =
   assert.equal(all.from, 10);
   const route = await get("?window=bogus&points=4");
   assert.equal(route.body.window, "all");
-  assert.deepEqual(route.body.points, EXPECTED);
+  assert.deepEqual(route.body.points, all.points);
   const noArgs = await get("");
   assert.equal(noArgs.body.window, "1d");
 });
@@ -139,7 +140,7 @@ test("flat chainwork or equal timestamps in a bucket give null, not 0 / NaN / In
   // two extra blocks: the first repeats the tip's chainwork 120s later, the second repeats the tip's time with more work
   await putBlock(6, 21, { time: T0 + 1800 + 120, bits: 0x1e00ffff, work: chainRow(20).work });
   await putBlock(6, 22, { time: T0 + 1800 + 120, bits: 0x1e00ffff, work: chainRow(20).work + 5n });
-  const r = (await series("all", 12)) as Series;
+  const r = (await series("30d", 12)) as Series;
   const text = JSON.stringify(r);
   assert.doesNotMatch(text, /NaN|Infinity/);
   const byH = new Map(r.points.map((p) => [p.height, p]));
@@ -153,7 +154,7 @@ test("flat chainwork or equal timestamps in a bucket give null, not 0 / NaN / In
 test("a missing canonical row omits its point and the next bucket spans the gap", async () => {
   await seedChain(8, 10, 30);
   await store().run("DELETE FROM blocks WHERE height=20");
-  const r = (await series("all", 4)) as Series;
+  const r = (await series("30d", 4)) as Series;
   assert.deepEqual(r.points.map((p) => p.height), [15, 25, 30]);
   // 15 -> 25: chainwork delta 2e13 over 1500s across 10 blocks
   assert.equal(r.points[1]!.ghs, 13.333333333333334);
@@ -162,16 +163,80 @@ test("a missing canonical row omits its point and the next bucket spans the gap"
 
 test("memo per tip: same tip and canonical args return one object; a new block recomputes", async () => {
   await seedChain(7, 10, 30);
-  const a = await series("all", 4);
-  assert.equal(await series("all", 4), a, "same args, same tip: cached");
-  assert.equal(await series("all", 4.5), a, "fractional points canonicalize to the same key");
-  assert.equal(await series("nope", 4), a, "unknown window canonicalizes to all");
-  assert.equal(await series("all", 5000), await series("all", 9999), "points above the cap share one key");
-  assert.notEqual(await series("all", 5), a, "different points: different key");
+  const a = await series("30d", 4);
+  assert.equal(await series("30d", 4), a, "same args, same tip: cached");
+  assert.equal(await series("30d", 4.5), a, "fractional points canonicalize to the same key");
+  assert.equal(await series("30d", 5000), await series("30d", 9999), "points above the cap share one key");
+  assert.notEqual(await series("30d", 5), a, "different points: different key");
+  // points do not apply to all: every ?points there, and an unknown window, is the one entry of the tip
+  const all = await series("all");
+  for (const p of [1, 4, 5, 200, 5000, 0, Number.NaN, -3]) assert.equal(await series("all", p), all, `all, points ${p}`);
+  assert.equal(await series("nope", 4), all, "unknown window canonicalizes to all");
 
   await putBlock(7, 31, { time: T0 + 2460, bits: 0x1d00ffff, work: chainRow(30).work + 3_000_000_000_000n });
-  const b = (await series("all", 4)) as Series;
+  const b = (await series("30d", 4)) as Series;
   assert.notEqual(b, a, "tip moved: recomputed");
   assert.equal(b.to, 31);
   assert.equal((a as Series).to, 30);
+});
+
+// all: buckets end at to, to-720, to-1440, ... while above from; the oldest starts at from and may be shorter.
+// The rate rises every 300 blocks, so a bucket's rate depends on where its ends fall.
+function risingRow(h: number): { time: number; bits: number; work: bigint } {
+  let work = BASE_WORK;
+  for (let k = 0; k < h; k += 300) work += 1_000_000_000n * BigInt(1 + Math.floor(k / 300)) * BigInt(Math.min(300, h - k));
+  return { time: T0 + 120 * h, bits: 0x1e00ffff, work };
+}
+async function seedRising(ns: number, lo: number, hi: number): Promise<void> {
+  await store().tx(async (s) => {
+    await s.run("DELETE FROM blocks");
+    for (let h = lo; h <= hi; h++) await putBlock(ns, h, risingRow(h), s);
+  });
+}
+const rateGhs = (a: number, b: number): number =>
+  Number(risingRow(b).work - risingRow(a).work) / (risingRow(b).time - risingRow(a).time) / 1e9;
+
+test("all: daily buckets counted back from the tip; the oldest is partial", async () => {
+  await seedRising(20, 10, 2000);
+  const r = (await series("all")) as Series;
+  assert.equal(r.from, 10);
+  assert.equal(r.to, 2000);
+  assert.deepEqual(r.points.map((p) => p.height), [560, 1280, 2000]);
+  assert.deepEqual(r.points.map((p) => p.ghs), [rateGhs(10, 560), rateGhs(560, 1280), rateGhs(1280, 2000)]);
+  assert.deepEqual(r.points.map((p) => p.intervalSecs), [120, 120, 120]);
+  assert.equal(await series("all", 4), r, "points do not apply to all");
+  const route = await get("?window=all&points=4");
+  assert.deepEqual(route.body, r, "route, the dashboard's call shape");
+});
+
+test("all: the last point is miners(1d) network_hashrate at the same tip", async () => {
+  await seedRising(21, 0, 3000);
+  const r = (await series("all")) as Series;
+  const m = (await miners("1d")) as { network_hashrate: number | null; from_height: number; to_height: number };
+  assert.equal(m.from_height, 3000 - 720);
+  const last = r.points.at(-1)!;
+  assert.equal(last.height, m.to_height);
+  assert.ok(m.network_hashrate! > 0);
+  assert.equal(last.ghs, m.network_hashrate! / 1e9);
+  assert.equal(last.ghs, rateGhs(2280, 3000));
+});
+
+test("all: chains of 21, 720, 721 and 722 blocks give no zero-width bucket", async () => {
+  const cases: [number, number, number[]][] = [
+    [10, 30, [30]],        // shorter than a day: one bucket over from..to
+    [0, 719, [719]],       // 720 blocks: 719 block spans, one bucket
+    [0, 720, [720]],       // 721 blocks: exactly one day of spans
+    [0, 721, [1, 721]],    // 722 blocks: a one-block oldest bucket, then a day
+  ];
+  for (const [i, [lo, hi, ends]] of cases.entries()) {
+    await seedRising(30 + i, lo, hi);
+    const r = (await series("all")) as Series;
+    assert.equal(r.from, lo);
+    assert.deepEqual(r.points.map((p) => p.height), ends, `${lo}..${hi}`);
+    let prev = lo;
+    for (const p of r.points) {
+      assert.equal(p.ghs, rateGhs(prev, p.height), `${lo}..${hi} at ${p.height}`);
+      prev = p.height;
+    }
+  }
 });

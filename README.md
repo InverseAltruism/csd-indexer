@@ -161,6 +161,11 @@ The extras:
 - `GET /analytics/miners?window=`, `/analytics/richlist?limit=`, `/analytics/supply`,
   `/analytics/series?window=&points=`: miner shares and hashrate, the largest holders, supply and
   emission, and time series.
+  `/analytics/series` gives points of network hashrate, difficulty and block interval, each over its bucket of
+  blocks. On `1d`, `7d` and `30d` the window is split into `points` equal buckets (1 to 200, default 56). On `all`
+  the buckets are fixed steps of 720 blocks (one day at the 120 s target) counted back from the tip, the oldest
+  possibly shorter, and `points` is ignored; its last point is the rate over the last 720 blocks, the
+  `network_hashrate` of `/analytics/miners?window=1d`.
   `/analytics/supply` gives each supply figure in base units as a decimal string: `emitted_supply`
   (coinbase outputs less fees), `burned_supply` (the unspent balance of the zero address
   `0x0000000000000000000000000000000000000000`, which the genesis coinbase pays and nobody holds a
