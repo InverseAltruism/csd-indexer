@@ -12,6 +12,8 @@ import { amt, tipRow } from "./queries.js";
 export interface KeyTopicRow {
   txid: string; address: string; domain: string; payload_hash: string; uri: string;
   expires_epoch: number | bigint; height: number; pos: number;
+  /** The transaction's locktime; null when unknown (a row an older release wrote, until src/locktime-fill.ts fills it). */
+  locktime: number | bigint | null;
 }
 /** An address's binding, in the node's /key shape. */
 export interface KeyBinding { commitment: string; txid: string; height: number }
@@ -29,7 +31,7 @@ export const KEY_RECORDS_MAX = 1000;
 // A record has a row at each place a block holds it: txs at its first, tx_repeats at a later one. Every place is a fold
 // entry, since the fold counts a txid at its first place only; the author is the first row's. Exported for test/key-plan.test.ts.
 export const topicSql = (where: string) =>
-  "SELECT p.txid, p.proposer AS address, p.domain, p.payload_hash, p.uri, p.expires_epoch, t.height, t.pos FROM proposals p " +
+  "SELECT p.txid, p.proposer AS address, p.domain, p.payload_hash, p.uri, p.expires_epoch, p.locktime, t.height, t.pos FROM proposals p " +
   "JOIN (SELECT txid, height, pos FROM txs UNION ALL SELECT txid, height, pos FROM tx_repeats) t ON t.txid = p.txid " +
   `WHERE p.domain = ? AND p.proposer IS NOT NULL${where} ORDER BY t.height, t.pos`;
 
@@ -41,7 +43,7 @@ export async function keyTopicRows(addresses?: readonly string[]): Promise<KeyTo
   return await store().all<KeyTopicRow>(topicSql(list), KEY_RECORD_DOMAIN, ...addresses);
 }
 
-/** Addresses with a key record (authors of the topic): how many, the `newest` by their last record, and up to `slice`
+/** Addresses that authored a proposal in the key topic, a key record or not: how many, the `newest` by their last record, and up to `slice`
  *  others after `after` in address order, from the first address again once the end is reached. */
 export async function topicAuthors(newest: number, slice: number, after: string): Promise<{ total: number; newest: string[]; slice: string[] }> {
   const total = Number((await store().get<{ n: number | bigint }>(
@@ -60,12 +62,18 @@ export async function topicAuthors(newest: number, slice: number, after: string)
   return { total, newest: top, slice: rest };
 }
 
-// The fold takes a transaction and reads only its payload (keyRecordCommitment) and its txid. The index keeps no
-// transaction bytes, so the fold gets the payload alone and a binding's txid is taken from the row that set it.
-const payloadTx = (r: KeyTopicRow): Tx => ({
-  version: 1, inputs: [], outputs: [], locktime: 0,
+// The fold takes a transaction and reads only its payload, its locktime and its txid. The index keeps no transaction
+// bytes, so the fold gets the payload and the row's locktime, and a binding's txid is taken from the row that set it.
+// foldKeys passes no row of unknown locktime at or above K; below K, or with K unset, no record counts whatever its
+// locktime, so an unknown one is given as 0 there. Exported for test/proposal-locktime.test.ts.
+export const payloadTx = (r: KeyTopicRow): Tx => ({
+  version: 1, inputs: [], outputs: [], locktime: r.locktime == null ? 0 : Number(r.locktime),
   app: { type: "Propose", domain: r.domain, payloadHash: r.payload_hash, uri: r.uri, expiresEpoch: r.expires_epoch },
 });
+
+/** Whether a row's locktime is unknown where it decides whether the row counts: at or above K, with K set. */
+const locktimeUnknown = (r: KeyTopicRow, rules: KeyRecordRules): boolean =>
+  r.locktime == null && rules.keyRecordsFrom !== null && Number(r.height) >= rules.keyRecordsFrom;
 
 /**
  * Every address's keys from `rows` (chain order) under `rules`. Rows that are not exactly a key record are left out of
@@ -73,28 +81,36 @@ const payloadTx = (r: KeyTopicRow): Tx => ({
  * fold reads and writes only the author's entry, so this equals one fold over all rows, and a record "binds" when the
  * fold reports it set the author's binding. Every row is folded; only the first `recordsMax` records of each address
  * are kept as views. A row the fold refuses alone (a payload_hash that is not 32 bytes, which our node never prints) is
- * counted in `unreadable` and left out, so it takes no other record down with it.
+ * counted in `unreadable` and left out, so it takes no other record down with it. A key record row whose locktime is
+ * unknown at or above K may be the record that binds, so its address's fold is refused as a whole: its records are
+ * counted unreadable and its key is unknown (null), as for rows out of chain order.
  */
 export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, recordsMax = Number.POSITIVE_INFINITY): Map<string, AddressKeys> {
   const out = new Map<string, AddressKeys>();
-  type Run = { entries: KeyRecordEntry[]; views: Map<KeyRecordEntry, KeyRecordView> };
+  type Run = { entries: KeyRecordEntry[]; views: Map<KeyRecordEntry, KeyRecordView>; unknown: number };
   const runs = new Map<string, Run>();
   for (const r of rows) {
     const tx = payloadTx(r);
     const entry: KeyRecordEntry = { tx, txid: r.txid, author: r.address, height: Number(r.height), pos: Number(r.pos) };
+    const unknown = locktimeUnknown(r, rules);
     let commitment: string | null;
     try {
       commitment = keyRecordCommitment(tx);
       if (commitment === null) continue;
-      applyKeyRecords(emptyKeyRecordState(), [entry], rules);
+      if (!unknown) applyKeyRecords(emptyKeyRecordState(), [entry], rules);
     } catch {
       const keys = out.get(r.address) ?? noKeys();
       keys.unreadable++;
       out.set(r.address, keys);
       continue;
     }
-    const run: Run = runs.get(r.address) ?? { entries: [], views: new Map() };
+    const run: Run = runs.get(r.address) ?? { entries: [], views: new Map(), unknown: 0 };
     runs.set(r.address, run);
+    if (unknown) {
+      run.unknown++;
+      out.set(r.address, out.get(r.address) ?? noKeys());
+      continue;
+    }
     run.entries.push(entry);
     const keys = out.get(r.address) ?? noKeys();
     out.set(r.address, keys);
@@ -106,6 +122,14 @@ export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, re
   }
   for (const [address, run] of runs) {
     const keys = out.get(address)!;
+    // The address's fold refused as a whole: its records are counted unreadable and its key is unknown.
+    const refuse = () => {
+      keys.unreadable += run.entries.length + run.unknown;
+      keys.recordsTotal = 0;
+      keys.records = [];
+      keys.key = null;
+    };
+    if (run.unknown > 0) { refuse(); continue; }
     let state: ReturnType<typeof emptyKeyRecordState>;
     try {
       state = applyKeyRecords(emptyKeyRecordState(), run.entries, rules, (e) => {
@@ -113,12 +137,8 @@ export function foldKeys(rows: readonly KeyTopicRow[], rules: KeyRecordRules, re
         if (view) view.binds = true;
       });
     } catch {
-      // Rows out of chain order (an unsorted call or a damaged table) refuse the address's fold as a whole: its records
-      // are counted unreadable and its key is unknown, as a row refused alone is.
-      keys.unreadable += run.entries.length;
-      keys.recordsTotal = 0;
-      keys.records = [];
-      keys.key = null;
+      // Rows out of chain order (an unsorted call or a damaged table).
+      refuse();
       continue;
     }
     const b = state.keys.get(address);

@@ -1,5 +1,5 @@
 // The key map checked against the node's own answer (GET /key/<addr>): at one tip, up to CFG.keyCheckMax addresses with
-// a key record (the newest, and a slice of the rest that moves on each run) and a sample of the rest, within
+// a proposal in the key topic (the newest, and a slice of the rest that moves on each run) and a sample of the rest, within
 // CFG.keyCheckBudgetMs. A disagreement is logged and served in /health; the indexer goes on. Only a node
 // whose /rules names the index's H as `switch_on_height` and whose /key names the index's K as `key_records_from` is a
 // source; another answer is ignored with a log line.
@@ -11,14 +11,14 @@ import { foldKeys, keyTopicRows, topicAuthors, type KeyBinding } from "./keys.js
 import { tipRow } from "./queries.js";
 import * as rpc from "./rpc.js";
 
-/** Addresses without a key record compared on each run, drawn at random from the index's addresses. */
+/** Addresses without a proposal in the key topic compared on each run, drawn at random from the index's addresses. */
 export const KEY_CHECK_SAMPLE = 16;
 /** Disagreements /health lists and the log names per run; /health is public, so the rest is only counted. */
 export const KEY_CHECK_LIST_MAX = 10;
 
 export interface KeyDisagreement { address: string; index: KeyBinding | null; node: KeyBinding | null }
 /** The last run that compared: the tip it compared at, how many addresses, how many differ and the first of them; how
- *  many addresses have a key record, how many the run chose, and whether the time budget ended it. */
+ *  many addresses authored a proposal in the key topic (a key record or not), how many the run chose, and whether the time budget ended it. */
 export interface KeyCompared {
   at_height: number; at_hash: string; checked: number; disagreement_count: number; disagreements: KeyDisagreement[]; ran_at: number;
   authors_total: number; selected: number; budget_spent: boolean; records_unreadable: number;
@@ -66,7 +66,7 @@ async function select(): Promise<{
     const chosen = [...authors.newest, ...authors.slice];
     const folded = foldKeys(await keyTopicRows(chosen), CFG.keyRules, 0);
     const keys = new Map<string, KeyBinding | null>(chosen.map((a) => [a, folded.get(a)?.key ?? null]));
-    // Addresses with no key record: the index's binding of each is null without a fold.
+    // Addresses with no proposal in the key topic: the index's binding of each is null without a fold.
     const sample = (await store().all<{ addr: string }>(
       "SELECT addr FROM address_totals WHERE addr NOT IN (SELECT proposer FROM proposals WHERE domain = ? AND proposer IS NOT NULL) " +
       "ORDER BY random() LIMIT ?", KEY_RECORD_DOMAIN, KEY_CHECK_SAMPLE)).map((r) => r.addr);

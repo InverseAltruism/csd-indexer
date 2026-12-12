@@ -76,7 +76,8 @@ setting with its default (2), the ingest and reorg flows (3) and the API's maint
 - Store: `src/db.ts`, one async `Store` interface over `SqliteStore` (node:sqlite, WAL) and `PgStore` (pg Pool),
   selected only by `CFG.pg`, and the schema: every row carries `height`, except in the two derived totals tables.
 - Key map: `src/keys.ts` (the fold of key records from `proposals` rows, `/key/:a`, `/exposure`), `src/keycheck.ts`
-  (the comparison with the node's `/key`, run beside the sync loop).
+  (the comparison with the node's `/key`, run beside the sync loop), `src/locktime-fill.ts` (the stored locktime of
+  key topic rows an older release wrote without one, read from the node after each sync pass).
 - Read side: `src/queries.ts` (the SQL and the bigint-safe JSON), `src/merkle.ts` (proofs from csd-codec's
   `merkleBranch` with the PoW-committed header root, never a self-recomputed one), `src/analytics.ts` (memoized per
   tip), `src/server.ts` (the Express app and every route), `src/stream.ts` and `src/events.ts` (the event bus, SSE
@@ -131,11 +132,14 @@ is a narrative in `docs/incidents/README.md`.
   compares only at the index's tip with a node whose `/rules` names H and whose `/key` names K: an answer that names
   its tip at that tip, one that names none while the node's tip before and after the run is the index's. A busy
   answer is asked again at the next run, never a disagreement. A record held at two places
-  counts at its first place only. A run compares at most `CSD_KEY_CHECK_MAX` addresses with a key record plus the sample, takes at
+  counts at its first place only. A run compares at most `CSD_KEY_CHECK_MAX` addresses with a proposal in the key topic plus the sample, takes at
   most `CSD_KEY_CHECK_BUDGET_MS` of node reads, runs beside the sync loop (never awaited by it), reaches every author
   in turn also when cut short, and when it compares nothing leaves the last comparison; `/key/:a` lists at most 1,000
   records and folds them all. A row the fold cannot read is counted (`records_unreadable`) and left out, never a 500.
-  `test/key-map*.test.ts`, `test/key-check*.test.ts`, `test/key-plan.test.ts`.
+  The fold is handed each row's stored locktime (`proposals.locktime`, a u32). A row with none (NULL: an older
+  release wrote it; never defaulted to 0) at or above K leaves its address's key unknown and its records unreadable
+  until the fill reads it from a block whose hash is the one the index holds; the API serves no locktime.
+  `test/key-map*.test.ts`, `test/key-check*.test.ts`, `test/key-plan.test.ts`, `test/proposal-locktime.test.ts`.
 - First occurrence: a txid has one row in `txs`, `proposals` and `attestations`, and its outputs one row each, at the
   lowest height and position the indexed chain holds it (csd-sdk `packages/cairnx/CONVENTION.md` section 32). A later
   occurrence writes one `tx_repeats` row and nothing else, and an output keeps its first spender. Block tx lists read

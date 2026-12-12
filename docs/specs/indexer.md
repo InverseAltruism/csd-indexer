@@ -121,6 +121,8 @@ or later).
 - `src/keys.ts`: the key map (section 5, Key map), folded on read from `proposals` rows; `/key/:a` and `/exposure`.
 - `src/keycheck.ts`: the comparison of the key map with the node's `/key`, run by `cli.ts run` between sync passes
   (section 5, Key map).
+- `src/locktime-fill.ts`: the locktime of key topic rows stored without one, read from the node's blocks after each
+  sync pass of `cli.ts index` and `run` (section 5, Key map).
 - `src/server.ts`: the Express app and every route. The error wrapper `h()` never leaks a pg DSN, SQL or a path.
   `/address/:a` reads one `address_totals` row, whatever the address holds, since anyone can add outputs to any
   address. The list endpoints (`/address/:a/txs`, `/address/:a/txs/chain/:last`, `/block/:hash/txids`, `/block/:hash/txs`)
@@ -194,7 +196,7 @@ reads:
 | `CSD_INDEX_MAX_SUB` | 1000 | subscription keys per WS client and category |
 | `CSD_INDEX_MAX_SSE_BUFFER` | 4194304 | bytes of outbound buffer per SSE or WS connection |
 | `CSD_KEY_CHECK_SECS` | 600 | seconds between two runs of the key check (in `run`) |
-| `CSD_KEY_CHECK_MAX` | 256 | addresses with a key record one run of the key check compares at most; below 2 (one half of the split empty) the default |
+| `CSD_KEY_CHECK_MAX` | 256 | addresses with a proposal in the key topic one run of the key check compares at most; below 2 (one half of the split empty) the default |
 | `CSD_KEY_CHECK_BUDGET_MS` | 30000 | milliseconds one run of the key check may take, a quarter of the 120 s block interval |
 | `CSD_CONFIRMATIONS_DISPLAY` | 3 | read, consulted by nothing |
 | `CSD_INDEX_BATCH` | 200 | read, consulted by nothing |
@@ -221,6 +223,14 @@ throwing. A busy answer to any block read of the pass (`NodeBusyError`) ends the
 from it, the pass reports what it wrote before, and the next poll asks again; the first busy pass of a stretch and
 the first pass after it log one line each. Before, a busy answer was a block the node does not hold, and the tip
 window's walk went on asking the busy node for each height of the window (`test/node-busy.test.ts`).
+
+Locktime fill (`fillKeyLocktimes`), awaited after each sync pass, between passes: the heights of key topic rows
+whose `proposals.locktime` is NULL, at most `FILL_HEIGHTS_MAX` (32) a pass in height order, each block read with
+`rpc.blockByHeight` and compared with the hash the index holds at that height; one `UPDATE` per row sets its locktime
+only while that hash is still stored there. A busy node, no block or another hash ends the pass, and the next pass
+asks again; a block that does not hold the row's transaction with a u32 locktime leaves the row NULL, and the process
+does not ask about that height again (a restart does). `/health` `key_locktime_unknown` is the count after the last
+pass. `/key/:a` shows a fill at once; `/exposure` is memoized per tip and shows it from the next block.
 
 ## 4. API: maintainer notes
 
@@ -394,7 +404,16 @@ record count; `test/key-plan.test.ts` folds 20,000 records of one address under 
 (K from `CSD_KEY_RECORDS_FROM`, H from `CSD_PQ_HEIGHT`, each csd-codec's `KEY_RECORDS_FROM` or `PQ_HEIGHT` when unset,
 parsed and checked against the fold's own rule check at start; a value that is not a height, a setting that differs
 from a height the codec names, or a pair no node build can have stops the start). Nothing is stored apart from the rows,
-so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives, and no migration exists.
+so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives. The one stored input the
+map has beyond the payload is `proposals.locktime`, each Propose's transaction locktime as `writeBlock` reads it
+(`decode.ts` `txLocktime`: a u32, else NULL). A database an older release wrote gains the column at start with every
+row NULL, never 0 (`db.ts` `ADDED_COLUMNS`); the fill (section 3) sets the key topic's rows from the node, and the rows
+of other domains stay NULL, which nothing reads: the API serves the proposal fields by name and leaves the locktime out,
+so an index that ran an older release answers as a fresh one does (`test/proposal-locktime.test.ts`). The fold is
+handed each row's locktime. A key record row whose locktime is NULL at or above K, with K set, may be the record that
+binds its author: the address's fold is refused as a whole, as for rows out of chain order, so its records count in
+`records_unreadable` and its key is null, and the explorer says it could not check. Below K, or with K unset, no
+record counts whatever its locktime, and such a row is folded as 0.
 Folding each author's rows apart equals one fold over every row, because the rule reads and writes only the author's
 entry; a record `binds` when the fold reports through `onBind` that it set the author's binding, and the commitments an
 address has had are its records that bind. The fold takes a transaction and reads only its payload and its txid; the
@@ -404,7 +423,7 @@ the row's. `test/key-map-vectors.test.ts` runs csd-vectors' frozen fold cases th
 `syncOnce`, the routes, a reorganization and `/exposure`; `test/key-map-floor.test.ts` a record with no author.
 
 The key check (`src/keycheck.ts`) reads the node's `/tip`, chooses its addresses at the index's tip in one snapshot,
-and goes on only when the two tips are one block (an answer read after it names the node's tip in any case). It chooses up to `CSD_KEY_CHECK_MAX` addresses with a key record: half
+and goes on only when the two tips are one block (an answer read after it names the node's tip in any case). It chooses up to `CSD_KEY_CHECK_MAX` addresses with a proposal in the key topic: half
 with the newest record (`MAX(height)` per author) and half the next addresses in address order after the last one the
 previous comparing run had answered, from the first address again at the end (`topicAuthors`); a process starts that
 cursor at a random address. It folds only their records, and adds `KEY_CHECK_SAMPLE` (16) addresses of

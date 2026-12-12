@@ -4,6 +4,7 @@ import { syncOnce, indexedHeight } from "./indexer.js";
 import { checkpoint } from "./db.js";
 import { CFG, host, port } from "./config.js";
 import { startKeyCheckWhenDue } from "./keycheck.js";
+import { fillKeyLocktimes } from "./locktime-fill.js";
 
 async function indexLoop(forever: boolean): Promise<void> {
   for (;;) {
@@ -14,6 +15,10 @@ async function indexLoop(forever: boolean): Promise<void> {
       checkpoint();
     } catch (e) {
       console.error(`[index] ${(e as Error).message}`);
+    }
+    // Awaited after the pass, so it writes between passes; a pass reads a bounded number of blocks.
+    try { await fillKeyLocktimes(); } catch (e) {
+      console.error(`[locktime] ${(e as Error).message}`);
     }
     if (!forever) return;
     // Not awaited: a run (src/keycheck.ts) catches its own errors and compares only while the node's tip stays the

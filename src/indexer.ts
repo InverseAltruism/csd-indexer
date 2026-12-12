@@ -10,7 +10,7 @@
 import * as rpc from "./rpc.js";
 import { store, getMeta, asWriter, tx as dbTx, COINBASE_OUTPUTS, TOTALS_LOCK, ADDRESS_TOTALS_COLS, addressTotalsSql, type Store } from "./db.js";
 import { isCoinbaseInput } from "@inversealtruism/csd-codec";
-import { addrFromScriptPubkey, appType } from "./decode.js";
+import { addrFromScriptPubkey, appType, txLocktime } from "./decode.js";
 import { CFG } from "./config.js";
 import { bus } from "./events.js";
 
@@ -227,9 +227,10 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<W
     const SQL_SPEND = `UPDATE outputs SET spent_txid=?, spent_height=? WHERE txid=? AND vout=? AND spent_txid IS NULL`;
     const SQL_LOOKUP = `SELECT addr,value FROM outputs WHERE txid=? AND vout=?`;
     const SQL_HIST = `INSERT INTO address_history(addr,txid,height,pos,direction,delta) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`;
-    const SQL_PROP = `INSERT INTO proposals(txid,domain,payload_hash,uri,expires_epoch,proposer,fee,height,time)
-      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(txid) DO UPDATE SET domain=excluded.domain, payload_hash=excluded.payload_hash,
-      uri=excluded.uri, expires_epoch=excluded.expires_epoch, proposer=excluded.proposer, fee=excluded.fee, height=excluded.height, time=excluded.time`;
+    const SQL_PROP = `INSERT INTO proposals(txid,domain,payload_hash,uri,expires_epoch,proposer,fee,height,time,locktime)
+      VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(txid) DO UPDATE SET domain=excluded.domain, payload_hash=excluded.payload_hash,
+      uri=excluded.uri, expires_epoch=excluded.expires_epoch, proposer=excluded.proposer, fee=excluded.fee, height=excluded.height, time=excluded.time,
+      locktime=excluded.locktime`;
     const SQL_ATT = `INSERT INTO attestations(txid,proposal_id,attester,score,confidence,fee,height,time)
       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(txid) DO UPDATE SET proposal_id=excluded.proposal_id, attester=excluded.attester,
       score=excluded.score, confidence=excluded.confidence, fee=excluded.fee, height=excluded.height, time=excluded.time`;
@@ -305,7 +306,7 @@ export async function writeBlock(b: rpc.RpcBlock, advanceTip = false): Promise<W
         // real epoch (< 2^53). Must NOT be clampInt (would saturate to a SAFE int → fork) nor an unbounded
         // bigint (a u64 >= 2^63 would overflow the bind).
         await d.run(SQL_PROP, t.txid, String(t.app.domain ?? ""), String(t.app.payload_hash ?? ""), String(t.app.uri ?? ""),
-          safeEpoch(t.app.expires_epoch), signer, fee, blk.height, time);
+          safeEpoch(t.app.expires_epoch), signer, fee, blk.height, time, txLocktime(t));
       } else if (kind === "Attest" && t.app) {
         await d.run(SQL_ATT, t.txid, String(t.app.proposal_id ?? ""), signer, clampInt(t.app.score),
           clampInt(t.app.confidence), fee, blk.height, time);

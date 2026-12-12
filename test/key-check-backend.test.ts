@@ -57,7 +57,7 @@ const blocks: Blk[] = [block(null, "kbe0", [genesis])];
 AUTHORS.forEach((a, i) => {
   const rec: Tx = {
     txid: id(`kbe-rec-${i}`), inputs: [{ prev_txid: genesis.txid, vout: i }], outputs: [{ script_pubkey: a, value: 1 }],
-    app: { type: "Propose", domain: "csd.key", payload_hash: id(`kbe-key-${i}`), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+    locktime: 2, app: { type: "Propose", domain: "csd.key", payload_hash: id(`kbe-key-${i}`), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
   };
   blocks.push(block(blocks[blocks.length - 1]!, `kbe${i + 1}`, [{ txid: id(`kbe-cb-${i}`), inputs: [], outputs: [{ script_pubkey: a, value: 50 }] }, rec]));
 });

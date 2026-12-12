@@ -12,7 +12,7 @@ export const MINER = "0x" + "a1".repeat(20);
 export const PAYEE = "0x" + "c3".repeat(20);
 export const DOMAIN = "repeat:test";
 
-export interface Tx { txid: string; inputs: { prev_txid: string; vout: number }[]; outputs: { script_pubkey: string; value: number }[]; app?: Record<string, unknown> }
+export interface Tx { txid: string; locktime?: number; inputs: { prev_txid: string; vout: number }[]; outputs: { script_pubkey: string; value: number }[]; app?: Record<string, unknown> }
 export interface Blk { hash: string; height: number; chainwork: string; header: { bits: number; merkle: string; nonce: number; prev: string; time: number; version: number }; txs: Tx[] }
 
 export const coinbase = (tag: string): Tx => ({ txid: id(`coinbase-${tag}`), inputs: [], outputs: [{ script_pubkey: MINER, value: 50 }] });
@@ -24,8 +24,10 @@ export const propose = (tag: string, of: Tx, value: number): Tx =>
 export const attest = (tag: string, of: Tx, value: number, proposal: Tx): Tx =>
   spend(tag, of, value, { type: "Attest", proposal_id: proposal.txid, score: 100, confidence: 100 });
 
-/** The block after `parent` (height 0 without one). `work` is the block's own work: a branch that replaces another carries more. */
-export function block(parent: Blk | null, tag: string, txs: Tx[], work = 1000): Blk {
+/** The block after `parent` (height 0 without one). `work` is the block's own work: a branch that replaces another carries more.
+ *  A transaction that names no locktime has 0, as the node prints for every transaction but a key record. */
+export function block(parent: Blk | null, tag: string, given: Tx[], work = 1000): Blk {
+  const txs = given.map((t) => ({ locktime: 0, ...t }));
   const height = parent ? parent.height + 1 : 0;
   return {
     hash: id(`block-${tag}`), height, chainwork: String(BigInt(parent?.chainwork ?? 0) + BigInt(work)),

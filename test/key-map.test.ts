@@ -37,15 +37,16 @@ const B = "0x" + "b2".repeat(20);
 const NOBODY = "0x" + "e5".repeat(20);
 const GENESIS: Tx = { txid: id("km-genesis"), inputs: [], outputs: [A, A, A, A, B, B].map((a) => ({ script_pubkey: a, value: 100_000_000 })) };
 
-/** The frozen binding transaction spending genesis output `vout` for `commitment`, with the txid the node would print. */
+/** The frozen binding transaction spending genesis output `vout` for `commitment`, with K (3) in its locktime as a key
+ *  record carries it, and the txid the node would print. */
 function record(vout: number, commitment: string, expiresEpoch = 10_000_000): Tx {
   const v = KEY_RECORD_BINDING_TX.tx;
   const tx: CodecTx = {
-    ...v, inputs: [{ ...v.inputs[0]!, prevTxid: GENESIS.txid, vout }],
+    ...v, locktime: 3, inputs: [{ ...v.inputs[0]!, prevTxid: GENESIS.txid, vout }],
     app: { ...(v.app as Extract<CodecTx["app"], { type: "Propose" }>), payloadHash: commitment, expiresEpoch },
   };
   return {
-    txid: txidOf(tx),
+    txid: txidOf(tx), locktime: tx.locktime,
     inputs: [{ prev_txid: GENESIS.txid, vout, script_sig: v.inputs[0]!.scriptSig } as never],
     outputs: v.outputs.map((o) => ({ script_pubkey: o.scriptPubkey, value: o.value })),
     app: { type: "Propose", domain: v.app.domain, payload_hash: commitment, uri: v.app.uri, expires_epoch: expiresEpoch },
@@ -132,11 +133,11 @@ test("a key record held at a second place counts at its first: below K first, at
   const C = coin("same", A);
   const R: Tx = {
     txid: id("km-rep-R"), inputs: [{ prev_txid: C.txid, vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
-    app: { type: "Propose", domain: "csd.key", payload_hash: KA, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
+    locktime: 3, app: { type: "Propose", domain: "csd.key", payload_hash: KA, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
   };
   const R2: Tx = {
     txid: id("km-rep-R2"), inputs: [{ prev_txid: id("km-rep-cb-5"), vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
-    app: { type: "Propose", domain: "csd.key", payload_hash: KB, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
+    locktime: 3, app: { type: "Propose", domain: "csd.key", payload_hash: KB, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
   };
   const r0 = block(null, "kmr0", [coin("0")]);
   const r1 = block(r0, "kmr1", [C]);
@@ -171,7 +172,7 @@ test("first places through reorganizations: a record held twice, then first held
   const C = coin("same", A);
   const R: Tx = {
     txid: id("km-rb-R"), inputs: [{ prev_txid: C.txid, vout: 0 }], outputs: [{ script_pubkey: A, value: 49 }],
-    app: { type: "Propose", domain: "csd.key", payload_hash: KA, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
+    locktime: 3, app: { type: "Propose", domain: "csd.key", payload_hash: KA, uri: "slh-dsa-sha2-128s", expires_epoch: 4_000_000_000 },
   };
   const r0 = block(null, "kmrb0", [coin("0")]);
   const r1 = block(r0, "kmrb1", [C]);
@@ -210,7 +211,7 @@ test("/key/:a lists at most KEY_RECORDS_MAX records, says it is cut, and binds b
   const g: Tx = { txid: id("km-cap-genesis"), inputs: [], outputs: Array.from({ length: n }, () => ({ script_pubkey: W, value: 10 })) };
   const recs: Tx[] = Array.from({ length: n }, (_, i) => ({
     txid: id(`km-cap-rec-${i}`), inputs: [{ prev_txid: g.txid, vout: i }], outputs: [{ script_pubkey: W, value: 9 }],
-    app: { type: "Propose", domain: "csd.key", payload_hash: id(`km-cap-key-${i}`), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+    locktime: 3, app: { type: "Propose", domain: "csd.key", payload_hash: id(`km-cap-key-${i}`), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
   }));
   const c: Blk[] = [block(null, "kmc0", [g])];
   for (let h = 1; h <= 5; h++) c.push(block(c[h - 1]!, `kmc${h}`, [cb(`cap-${h}`)]));
@@ -236,7 +237,7 @@ test("a key record row the fold cannot read is counted and left out; the address
   const g: Tx = { txid: id("km-bad-genesis"), inputs: [], outputs: [V, V].map((a) => ({ script_pubkey: a, value: 10 })) };
   const rec = (i: number, payload_hash: string): Tx => ({
     txid: id(`km-bad-rec-${i}`), inputs: [{ prev_txid: g.txid, vout: i }], outputs: [{ script_pubkey: V, value: 9 }],
-    app: { type: "Propose", domain: "csd.key", payload_hash, uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
+    locktime: 3, app: { type: "Propose", domain: "csd.key", payload_hash, uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
   });
   const good = rec(1, id("km-bad-good-key"));
   const c: Blk[] = [block(null, "kmb0", [g])];

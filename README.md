@@ -46,7 +46,7 @@ docker run -p 8793:8793 -v csd-index:/data -e CSD_RPC=http://host.docker.interna
 | `CSD_KEY_RECORDS_FROM` | *(unset)* | K, the height key records count from, as the node release that names the fork height gives it; unset, csd-codec's `KEY_RECORDS_FROM` (null in the pinned release: no key record binds) |
 | `CSD_PQ_HEIGHT` | *(unset)* | H, the fork height, from which a key record replaces the address's binding and a block reward waits 100 blocks (`waiting` on `/address/:a/utxo` and `/address/:a`); needs K, and K at most H; unset, csd-codec's `PQ_HEIGHT` (null in the pinned release). A value of either that is not a height, one that differs from a height the codec names, or a pair no node release can have, stops the start |
 | `CSD_KEY_CHECK_SECS` | `600` | seconds between two comparisons of the key map with the node's `/key` (in `npm run run-all`) |
-| `CSD_KEY_CHECK_MAX` | `256` | addresses with a key record one comparison asks the node about at most; a value below 2 takes the default |
+| `CSD_KEY_CHECK_MAX` | `256` | addresses with a proposal in the key topic one comparison asks the node about at most; a value below 2 takes the default |
 | `CSD_KEY_CHECK_BUDGET_MS` | `30000` | milliseconds one comparison may take, the node's answers included; past it the comparison reports what it compared |
 
 It tracks the chain continuously and handles reorgs safely: if the network reorganizes, the
@@ -142,8 +142,10 @@ The extras:
   `records_total`, how many it authored; `records_cut`, true when `records` stops before the last; and
   `records_unreadable`, how many of the address's rows in the topic could not be read as a key record (a
   `payload_hash` that is not 32 bytes, which a node never writes), each left out. `key` is folded from every readable
-  record, listed or not. A key record is a proposal in the
-  domain `csd.key` whose text is exactly `slh-dsa-sha2-128s` and whose expiry fits 32 bits; `binds` says whether it
+  record, listed or not. A row in the topic whose transaction locktime the indexer has not stored (one an older
+  release wrote, until the fill reads it from the node) at or above K may be a record that binds: the address's
+  records are then all counted in `records_unreadable` and left out, and `key` is null. A key record is a proposal in
+  the domain `csd.key` whose text is exactly `slh-dsa-sha2-128s` and whose expiry fits 32 bits; `binds` says whether it
   set the binding under `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`: from K the first record binds, a later one before
   H changes nothing, and from H each record replaces the binding; a record below K, or any record while K is unset,
   binds nothing. A record that blocks hold twice (it spent a coinbase output that a repeated coinbase made again) is
@@ -194,10 +196,12 @@ The extras:
   (`commit`, the first 7 characters of the checkout's HEAD this process loaded, or `unknown`, and `startedAt` in
   milliseconds), read once at start, so a pull without a restart shows as a mismatch with the tree; and
   `checkpoint_floor`, the height below which this process does not unwind; `key_records_from` and `pq_height`, the K
-  and H the key map applies (null while unset); and `keyCheck`, the last comparison of the key map with the node's
+  and H the key map applies (null while unset); `key_locktime_unknown`, how many rows of the key topic have no
+  stored locktime after this process's last fill pass (null before one, and in a process that runs no sync loop); and
+  `keyCheck`, the last comparison of the key map with the node's
   `/key` (null before one, and in a process that runs no sync loop): `ran_at`, `skipped` (why the last run compared
   nothing, or null) and `compared` (`at_height`, `at_hash`, `checked`, `disagreement_count`, `disagreements`, the
-  first 10 as `[{ address, index, node }]`, `authors_total` (addresses with a key record), `selected` (addresses the
+  first 10 as `[{ address, index, node }]`, `authors_total` (addresses that authored a proposal in the key topic, a key record or not), `selected` (addresses the
   run chose), `budget_spent` (the run stopped at `CSD_KEY_CHECK_BUDGET_MS`), `records_unreadable` (rows of the chosen
   addresses left out) and `ran_at`, of the last run that compared; a later run that compares nothing, the budget
   spent before the first answer included, leaves it in place).
@@ -302,7 +306,7 @@ record with no author binds nobody in `/key`.
 The key map (`/key/:a`) is the indexer's own reading of the key records, by the rule csd-light applies, from the
 proposals it stored: it checks no signature and takes the author from the coin, as for any record, because the node
 it reads from checked the block. It compares itself with the node's `/key` every `CSD_KEY_CHECK_SECS`: up to
-`CSD_KEY_CHECK_MAX` addresses with a key record (half with the newest record, half a slice of the rest in address
+`CSD_KEY_CHECK_MAX` addresses with a proposal in the key topic (half with the newest record, half a slice of the rest in address
 order that starts at a random address and moves on each run by the addresses the node answered, so every address is
 reached in turn, also when each run is cut short) and 16 addresses with none drawn at random, within
 `CSD_KEY_CHECK_BUDGET_MS`, in the background of the sync loop, only against a node whose `/rules` names `switch_on_height` equal to
