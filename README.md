@@ -144,8 +144,8 @@ The extras:
   `records_total`, how many it authored; `records_cut`, true when `records` stops before the last; and
   `records_unreadable`, how many of the address's rows in the topic could not be read as a key record (a
   `payload_hash` that is not 32 bytes, which a node never writes), each left out. `key` is folded from every readable
-  record, listed or not. A row in the topic whose transaction locktime the indexer has not stored (one an older
-  release wrote, until the fill reads it from the node) at or above K may be a record that binds: the address's
+  record, listed or not. A row in the topic whose transaction locktime the indexer has not stored (one a release
+  before 0.3.24 wrote) at or above K may be a record that binds: the address's
   records are then all counted in `records_unreadable` and left out, and `key` is null. A key record is a proposal in
   the domain `csd.key` whose text is exactly `slh-dsa-sha2-128s`, whose expiry fits 32 bits and whose transaction
   carries K in its locktime (with K unset there is none); a proposal of that shape with another locktime is no key
@@ -200,9 +200,7 @@ The extras:
   (`commit`, the first 7 characters of the checkout's HEAD this process loaded, or `unknown`, and `startedAt` in
   milliseconds), read once at start, so a pull without a restart shows as a mismatch with the tree; and
   `checkpoint_floor`, the height below which this process does not unwind; `key_records_from` and `pq_height`, the K
-  and H the key map applies (null while unset); `key_locktime_unknown`, how many rows of the key topic have no
-  stored locktime after this process's last fill pass (null before one, and in a process that runs no sync loop); and
-  `keyCheck`, the last comparison of the key map with the node's
+  and H the key map applies (null while unset); and `keyCheck`, the last comparison of the key map with the node's
   `/key` (null before one, and in a process that runs no sync loop): `ran_at`, `skipped` (why the last run compared
   nothing, or null) and `compared` (`at_height`, `at_hash`, `checked`, `disagreement_count`, `disagreements`, the
   first 10 as `[{ address, index, node }]`, `authors_total` (addresses that authored a proposal in the key topic, a key record or not), `selected` (addresses the

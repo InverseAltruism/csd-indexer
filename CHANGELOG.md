@@ -3,13 +3,11 @@
 ## 0.3.24
 
 Operator: a schema change that applies itself. The first start adds the column `proposals.locktime` (an `ALTER TABLE
-... ADD COLUMN`, no default, so no row is rewritten) and leaves every existing row's value unknown. After each sync
-pass the indexer reads the blocks that hold key topic rows of unknown locktime from the node and fills them, at most 32
-blocks a pass; `/health` `key_locktime_unknown` is 0 once every key topic row has its locktime, and the log says
-`[locktime] filled ...` when a pass fills a row. Rows of other topics keep an unknown locktime. Every other answer is as
-in 0.3.23. Rollback is a checkout of the release before: it keeps the column, its `/proposal/:id` and
-`/domain/:d/proposals` then carry a `locktime` field (they select every column), and the rows it writes have an
-unknown locktime until this release runs again and fills the key topic's.
+... ADD COLUMN`, no default, so no row is rewritten) and leaves every existing row's value unknown; nothing fills it.
+Such rows lie below K, where no record counts whatever its locktime. An index upgraded from a release before 0.3.24
+after K is named reindexes from empty. `npm ci` is needed: the dependencies moved. Every other answer is as in 0.3.23.
+Rollback is a checkout of the release before: it keeps the column, its `/proposal/:id` and `/domain/:d/proposals` then
+carry a `locktime` field (they select every column), and the rows it writes have an unknown locktime.
 
 - Each proposal's transaction locktime (a u32) is stored. A locktime the node gives that is not a u32 is stored as
   unknown.
@@ -26,9 +24,8 @@ unknown locktime until this release runs again and fills the key topic's.
   csd-vectors 0.1.20 for the tests.
 - `GET /proposal/:id`, `GET /domain/:d/proposals` and the `/proposals` feed answer the fields they answered before and
   no locktime.
-- `/exposure` shows a fill at once, also one another process made.
 - Two starts over a database without the column both complete on Postgres.
-- `/health` gains `key_locktime_unknown`. `keyCheck.compared.authors_total` is documented as the addresses that
+- `keyCheck.compared.authors_total` is documented as the addresses that
   authored a proposal in the key topic, a key record or not, which is what it counts.
 - `test/proposal-locktime.test.ts`, `test/pg-add-column.test.ts`.
 

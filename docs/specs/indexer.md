@@ -121,8 +121,6 @@ or later).
 - `src/keys.ts`: the key map (section 5, Key map), folded on read from `proposals` rows; `/key/:a` and `/exposure`.
 - `src/keycheck.ts`: the comparison of the key map with the node's `/key`, run by `cli.ts run` between sync passes
   (section 5, Key map).
-- `src/locktime-fill.ts`: the locktime of key topic rows stored without one, read from the node's blocks after each
-  sync pass of `cli.ts index` and `run` (section 5, Key map).
 - `src/server.ts`: the Express app and every route. The error wrapper `h()` never leaks a pg DSN, SQL or a path.
   `/address/:a` reads one `address_totals` row, whatever the address holds, since anyone can add outputs to any
   address. The list endpoints (`/address/:a/txs`, `/address/:a/txs/chain/:last`, `/block/:hash/txids`, `/block/:hash/txs`)
@@ -223,17 +221,6 @@ throwing. A busy answer to any block read of the pass (`NodeBusyError`) ends the
 from it, the pass reports what it wrote before, and the next poll asks again; the first busy pass of a stretch and
 the first pass after it log one line each. Before, a busy answer was a block the node does not hold, and the tip
 window's walk went on asking the busy node for each height of the window (`test/node-busy.test.ts`).
-
-Locktime fill (`fillKeyLocktimes`), awaited after each sync pass, between passes: the heights of key topic rows
-whose `proposals.locktime` is NULL, at most `FILL_HEIGHTS_MAX` (32) a pass in height order, each block read with
-`rpc.blockByHeight` and compared with the hash the index holds at that height; one `UPDATE` per row sets its locktime
-only while that hash is still stored there. A busy node, no block or another hash ends the pass, and the next pass
-asks again; a block that does not hold the row's transaction with a u32 locktime leaves the row NULL (a null or
-malformed entry of the block's transaction list is passed over), and the process does not ask about that height again
-while the index holds the same block there: a restart, or another block at the height the pass last read (a
-reorganization), starts again from the bottom. `/health` `key_locktime_unknown` is the count after the last pass.
-`/key/:a` shows a fill at once; `/exposure` is memoized per tip and per count of key topic rows without a locktime,
-which only a fill lowers at one tip, so it shows a fill at once too, one another process made included.
 
 ## 4. API: maintainer notes
 
@@ -412,8 +399,9 @@ from a height the codec names, or a pair no node build can have stops the start)
 so an unwind, a replay or a change of K or H at a restart give the map a fresh index gives. The one stored input the
 map has beyond the payload is `proposals.locktime`, each Propose's transaction locktime as `writeBlock` reads it
 (`decode.ts` `txLocktime`: a u32, else NULL). A database an older release wrote gains the column at start with every
-row NULL, never 0 (`db.ts` `ADDED_COLUMNS`); the fill (section 3) sets the key topic's rows from the node, and the rows
-of other domains stay NULL, which nothing reads: the proposal routes serve the proposal fields by name and leave the
+row NULL, never 0 (`db.ts` `ADDED_COLUMNS`), and nothing fills them: such a row lies below K, since 0.3.24 runs
+before any K is named, and below K no record counts whatever its locktime. An index upgraded from a release before
+0.3.24 after K is named reindexes from empty. The proposal routes serve the proposal fields by name and leave the
 locktime out, so an index that ran an older release answers them as a fresh one does. `/key/:a` serves each listed
 record's `locktime`, which is K, since only a key record is listed (`test/proposal-locktime.test.ts`). The fold is
 handed each row's locktime. A key topic row whose locktime is NULL at or above K, with K set, may be the record that

@@ -76,8 +76,7 @@ setting with its default (2), the ingest and reorg flows (3) and the API's maint
 - Store: `src/db.ts`, one async `Store` interface over `SqliteStore` (node:sqlite, WAL) and `PgStore` (pg Pool),
   selected only by `CFG.pg`, and the schema: every row carries `height`, except in the two derived totals tables.
 - Key map: `src/keys.ts` (the fold of key records from `proposals` rows, `/key/:a`, `/exposure`), `src/keycheck.ts`
-  (the comparison with the node's `/key`, run beside the sync loop), `src/locktime-fill.ts` (the stored locktime of
-  key topic rows an older release wrote without one, read from the node after each sync pass).
+  (the comparison with the node's `/key`, run beside the sync loop).
 - Read side: `src/queries.ts` (the SQL and the bigint-safe JSON), `src/merkle.ts` (proofs from csd-codec's
   `merkleBranch` with the PoW-committed header root, never a self-recomputed one), `src/analytics.ts` (memoized per
   tip), `src/server.ts` (the Express app and every route), `src/stream.ts` and `src/events.ts` (the event bus, SSE
@@ -138,8 +137,8 @@ is a narrative in `docs/incidents/README.md`.
   records and folds them all. A row the fold cannot read is counted (`records_unreadable`) and left out, never a 500.
   A key record carries K in its transaction's locktime (csd-light's rule); a row of the shape with another locktime
   binds nobody and is not listed. The fold is handed each row's stored locktime (`proposals.locktime`, a u32). A row with none (NULL: an older
-  release wrote it; never defaulted to 0) at or above K leaves its address's key unknown and its records unreadable
-  until the fill reads it from a block whose hash is the one the index holds. `/key/:a` serves each listed record's
+  release wrote it; never defaulted to 0) at or above K leaves its address's key unknown and its records unreadable;
+  an index upgraded across K from a release before 0.3.24 reindexes from empty. `/key/:a` serves each listed record's
   locktime (K); the proposal routes serve none.
   `test/key-map*.test.ts`, `test/key-check*.test.ts`, `test/key-plan.test.ts`, `test/proposal-locktime.test.ts`.
 - First occurrence: a txid has one row in `txs`, `proposals` and `attestations`, and its outputs one row each, at the

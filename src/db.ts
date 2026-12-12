@@ -93,9 +93,9 @@ export const PG_INTEGER_MAX = 2 ** 31 - 1;
 // miner (written before the column, or by an older version since) its miner and signer from its output 0, as writeBlock
 // writes them, so the rows equal a fresh index's (test/miner-column.test.ts).
 // proposals.locktime is the transaction's locktime (a u32), which the key map folds (src/keys.ts). A database created
-// before the column gets it at its next start with every row NULL (unknown): only a write by writeBlock or the fill of
-// src/locktime-fill.ts sets it, so a row an older release wrote never reads as a known locktime
-// (test/proposal-locktime.test.ts).
+// before the column gets it at its next start with every row NULL (unknown): only writeBlock sets it, so a row an older
+// release wrote never reads as a known locktime (test/proposal-locktime.test.ts). Such rows lie below K, where no record
+// counts; an index upgraded from a release before 0.3.24 after K is named reindexes from empty.
 // A start asks before it adds a column: SQLite has no IF NOT EXISTS on ADD COLUMN, and on Postgres the ALTER would
 // take the table's ACCESS EXCLUSIVE lock at every start.
 const ADDED_COLUMNS = [

@@ -1,8 +1,7 @@
 // proposals.locktime: each Propose's transaction locktime (a u32), which the key map folds. A row written by this
 // release has it; a database written before the column gains it at its next start with every row unknown (NULL, never
-// 0); the fill (src/locktime-fill.ts) reads the key topic's unknown rows from the node's blocks. A key record row whose
-// locktime is unknown at or above K is counted unreadable, and its address's key is unknown. /key/:a serves each record's
-// locktime; the proposal routes serve none.
+// 0). A key topic row whose locktime is unknown at or above K is counted unreadable, and its address's key is unknown.
+// /key/:a serves each listed record's locktime; the proposal routes serve none.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
@@ -10,14 +9,12 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { tmpDb } from "./_tmpdb.js";
-import { spyStore } from "./_store-spy.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
 
 
 let CHAIN: Blk[] = [];
-let blockReads = 0;
-const node = await mockNode(() => { blockReads++; return CHAIN; });
+const node = await mockNode(() => CHAIN);
 process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("proposal-locktime");
 process.env.CSD_INDEX_PG_SCHEMA = "t_proposal_locktime";
@@ -28,7 +25,6 @@ process.env.CSD_PQ_HEIGHT = "6";
 const { syncOnce } = await import("../src/indexer.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");
 const { keyTopicRows, payloadTx, foldKeys, exposure } = await import("../src/keys.js");
-const { fillKeyLocktimes, resetLocktimeFillForTests } = await import("../src/locktime-fill.js");
 const { buildApp } = await import("../src/server.js");
 await resetStoreForTests();
 
@@ -70,7 +66,13 @@ async function olderRelease(): Promise<void> {
   await store().exec("ALTER TABLE proposals DROP COLUMN locktime");
   await closeDb();
 }
-const restart = async () => { await closeDb(); resetLocktimeFillForTests(); };
+const restart = async () => { await closeDb(); };
+/** A fresh index of `chain` by this release, every locktime known. */
+async function reindex(chain: Blk[]): Promise<void> {
+  await resetStoreForTests();
+  CHAIN = chain;
+  await syncOnce();
+}
 
 test("HAPPY PATH: a block written by this release stores each proposal's locktime, the largest u32 included", async () => {
   CHAIN = MAIN;
@@ -134,59 +136,8 @@ test("a key record row of unknown locktime at or above K is unreadable and leave
   assert.equal(known.unreadable, 0);
 });
 
-test("the fill reads the key topic's unknown rows from the node's blocks; a second pass reads nothing", async () => {
-  blockReads = 0;
-  const r = await fillKeyLocktimes();
-  assert.deepEqual(r, { filled: 5, unknown: 0 });
-  assert.equal(blockReads, 4, "one read per height that holds an unknown key topic row (1, 3, 4, 5)");
-  const filled = await locktimes();
-  assert.deepEqual(filled, { ...WRITTEN, [OTHER.txid]: null }, "the key topic's rows; a row outside it stays unknown");
-  assert.equal((await get("/health")).body.key_locktime_unknown, 0);
-  assert.deepEqual((await get(`/key/${A}`)).body.key, { commitment: id("pl-key-a3"), txid: RA3.txid, height: 3 }, "HAPPY PATH: A is bound again");
-  blockReads = 0;
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 0, unknown: 0 });
-  assert.equal(blockReads, 0, "idempotent: nothing left to read");
-  assert.deepEqual(await locktimes(), filled);
-});
-
-test("the fill is bounded per pass and goes on where it stopped, also after a restart", async () => {
-  await store().run("UPDATE proposals SET locktime = NULL");
-  await restart();
-  blockReads = 0;
-  assert.deepEqual(await fillKeyLocktimes(2), { filled: 3, unknown: 2 }, "heights 1 and 3");
-  assert.equal(blockReads, 2);
-  await restart();
-  assert.equal((await get("/health")).body.key_locktime_unknown, null, "null before a pass");
-  assert.deepEqual(await fillKeyLocktimes(2), { filled: 2, unknown: 0 }, "heights 4 and 5");
-  assert.deepEqual(await locktimes(), { ...WRITTEN, [OTHER.txid]: null });
-});
-
-test("the fill writes only from the block the index holds: another hash, or no answer, fills nothing until it is", async () => {
-  await store().run("UPDATE proposals SET locktime = NULL WHERE domain = 'csd.key'");
-  await restart();
-  const other = { ...b1, hash: id("pl-other-1") };
-  CHAIN = [b0, other, b2, b3, b4, b5];
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 0, unknown: 5 }, "the pass ends at height 1");
-  CHAIN = [b0];
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 0, unknown: 5 }, "a node without the block");
-  CHAIN = MAIN;
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 5, unknown: 0 }, "HAPPY PATH: the held block fills");
-});
-
-test("a block whose transaction carries no u32 locktime leaves its row unknown; a process asks about it once", async () => {
-  await store().run("UPDATE proposals SET locktime = NULL WHERE domain = 'csd.key'");
-  await restart();
-  CHAIN = [b0, { ...b1, txs: b1.txs.map((t) => (t.txid === RA1.txid ? { ...t, locktime: "3" as never } : t)) }, b2, b3, b4, b5];
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 4, unknown: 1 });
-  blockReads = 0;
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 0, unknown: 1 });
-  assert.equal(blockReads, 0, "not asked again in this process");
-  CHAIN = MAIN;
-  await restart();
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 1, unknown: 0 }, "a new process asks again");
-});
-
 test("the fold is handed each row's own locktime", async () => {
+  await reindex(MAIN);
   const rows = await keyTopicRows();
   assert.deepEqual(rows.map((r) => [r.txid, payloadTx(r).locktime]),
     [[RA1.txid, K], [RA3.txid, K], [RB3.txid, K], [RC4.txid, 0], [RC5.txid, 0xffff_ffff]]);
@@ -221,11 +172,9 @@ test("HAPPY PATH under the rule: a key record with K in its locktime binds", asy
 });
 
 // A fresh index of `chain` with the locktime of the key topic rows `unknown` names set back to unknown, as an older
-// release leaves them; the fill's process memory as a new process's.
+// release leaves them.
 async function migrated(chain: Blk[], unknown: string[]): Promise<void> {
-  await resetStoreForTests();
-  CHAIN = chain;
-  await syncOnce();
+  await reindex(chain);
   for (const t of unknown) await store().run("UPDATE proposals SET locktime = NULL WHERE txid = ?", t);
   await restart();
 }
@@ -252,88 +201,13 @@ test("a key topic row of unknown locktime at K leaves its address unknown whatev
     const k = await bindingOf(a);
     assert.deepEqual([k.key, k.records_unreadable, k.records], [null, n, []], `${a}: no binding, both rows unreadable`);
   }
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 3, unknown: 0 });
-  // HAPPY PATH: with the locktimes known, the malformed row is refused alone, the other text is no record, and F's
-  // first record binds, not its later one.
+  // HAPPY PATH: the same chain indexed by this release, every locktime known: the malformed row is refused alone, the
+  // other text is no record, and F's first record binds, not its later one.
+  await reindex(MIXED);
   const d = await bindingOf(D), e = await bindingOf(E), f = await bindingOf(F);
   assert.deepEqual([d.key?.txid, d.records_unreadable], [D4.txid, 1]);
   assert.deepEqual([e.key?.txid, e.records_unreadable], [E4.txid, 0]);
   assert.deepEqual([f.key?.txid, f.records_unreadable, f.records.map((r: { binds: boolean }) => r.binds)], [F3.txid, 0, [true, false]]);
-});
-
-test("the fill reads again a height whose block a reorganization replaced", async () => {
-  await migrated(MIXED, [F3.txid]);
-  assert.equal((await fillKeyLocktimes()).filled, 1, "height 3 read and filled");
-  // The branch that wins replaces height 3 with a block whose record the node first gives without a u32 locktime.
-  const F3x = rec2("f3x", 4);
-  const m3x = block(m2, "plm3x", [cb("3x"), { ...F3x, locktime: "late" as never }], 5000);
-  CHAIN = [m0, m1, m2, m3x];
-  assert.equal((await syncOnce()).reorgs, 1);
-  assert.equal((await bindingOf(F)).records_unreadable, 1);
-  CHAIN = [m0, m1, m2, { ...m3x, txs: m3x.txs.map((t) => (t.txid === F3x.txid ? F3x : t)) }];
-  blockReads = 0;
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 1, unknown: 0 });
-  assert.equal(blockReads, 1);
-  assert.equal((await bindingOf(F)).key?.txid, F3x.txid, "HAPPY PATH: the replacing record binds");
-});
-
-test("/exposure answers a fill at the same tip as a fresh index does, the fill of another process too", async () => {
-  await migrated(MIXED, [F3.txid]);
-  const fresh = async () => (await exposure({ keyRecordsFrom: K, pqHeight: 6 }))!;
-  const before = (await get("/exposure")).body;
-  assert.deepEqual([before.bound.addresses, before.records_unreadable], [2, 3], "D and E bound; F's two rows and D's malformed row");
-  await fillKeyLocktimes();
-  assert.deepEqual((await get("/exposure")).body, await fresh());
-  assert.deepEqual([(await get("/exposure")).body.bound.addresses, (await get("/exposure")).body.records_unreadable], [3, 1]);
-  // Another process: the row set back and read, then filled by a write this process did not make.
-  await store().run("UPDATE proposals SET locktime = NULL WHERE txid = ?", F3.txid);
-  assert.equal((await get("/exposure")).body.bound.addresses, 2);
-  await store().run("UPDATE proposals SET locktime = ? WHERE txid = ?", K, F3.txid);
-  assert.deepEqual((await get("/exposure")).body, await fresh());
-});
-
-test("a block whose transaction list holds a null entry still fills the rows after it", async () => {
-  await migrated(MIXED, [D3.txid, F3.txid]);
-  CHAIN = [m0, m1, m2, { ...m3, txs: [m3.txs[0]!, null as never, ...m3.txs.slice(1)] }, m4];
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 2, unknown: 0 });
-  CHAIN = MIXED;
-});
-
-test("the fill writes only while the index holds the block it read: a hash changed between the read and the write fills nothing", async () => {
-  await migrated(MIXED, [F3.txid]);
-  const ROWS_READ = "SELECT txid FROM proposals WHERE domain = ? AND locktime IS NULL AND height = ?";
-  let swap = true;
-  const undo = spyStore(store(), async (method, args, real, on) => {
-    const out = await real(...args);
-    if (swap && method === "all" && args[0] === ROWS_READ) await on.run("UPDATE blocks SET hash = ? WHERE height = 3", id("pl-swapped"));
-    return out;
-  });
-  try {
-    assert.deepEqual(await fillKeyLocktimes(), { filled: 0, unknown: 1 });
-    assert.equal((await locktimes())[F3.txid], null, "the row stays unknown");
-  } finally { undo(); }
-  await store().run("UPDATE blocks SET hash = ? WHERE height = 3", m3.hash);
-  swap = false;
-  await restart();
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 1, unknown: 0 }, "HAPPY PATH: the held hash, the same pass, fills");
-});
-
-test("a pass reads at most 32 blocks; the next pass goes on", async () => {
-  const W = "0x" + "c9".repeat(20), n = 33;
-  const g: Tx = { txid: id("pl-many-g"), inputs: [], outputs: Array.from({ length: n }, () => ({ script_pubkey: W, value: 10 })) };
-  const recs = Array.from({ length: n }, (_, i): Tx => ({
-    txid: id(`pl-many-${i}`), locktime: K, inputs: [{ prev_txid: g.txid, vout: i }], outputs: [{ script_pubkey: NOBODY, value: 9 }],
-    app: { type: "Propose", domain: "csd.key", payload_hash: id(`pl-many-key-${i}`), uri: "slh-dsa-sha2-128s", expires_epoch: 99 },
-  }));
-  const chain: Blk[] = [block(null, "plmany0", [g])];
-  for (let h = 1; h <= n; h++) chain.push(block(chain[h - 1]!, `plmany${h}`, [cb(String(h)), recs[h - 1]!]));
-  await migrated(chain, recs.map((r) => r.txid));
-  blockReads = 0;
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 32, unknown: 1 });
-  assert.equal(blockReads, 32);
-  blockReads = 0;
-  assert.deepEqual(await fillKeyLocktimes(), { filled: 1, unknown: 0 });
-  assert.equal(blockReads, 1);
 });
 
 test("the proposal routes answer the fields they answered before 0.3.24, each named", async () => {

@@ -14,13 +14,13 @@ import { amt, tipRow } from "./queries.js";
 export interface KeyTopicRow {
   txid: string; address: string; domain: string; payload_hash: string; uri: string;
   expires_epoch: number | bigint; height: number; pos: number;
-  /** The transaction's locktime; null when unknown (a row an older release wrote, until src/locktime-fill.ts fills it). */
+  /** The transaction's locktime; null when unknown (a row an older release wrote). */
   locktime: number | bigint | null;
 }
 /** An address's binding, in the node's /key shape. */
 export interface KeyBinding { commitment: string; txid: string; height: number }
 /** A key record of an address, whether it bound the address under the rules in force, and its transaction's locktime
- *  as stored (null when unknown: a row an older release wrote, until the fill reads it). */
+ *  as stored (null when unknown: a row an older release wrote). */
 export interface KeyRecordView extends KeyBinding { pos: number; binds: boolean; locktime: number | null }
 /** What the fold gives for one address: its binding (null for none), its key records in chain order (the first
  *  `recordsMax` the fold was given), how many it authored, and how many rows of its in the topic the fold could not
