@@ -37,8 +37,9 @@ export function nameHeights(src, h, k) {
 
 /** "H,K" as two heights with 1 <= K <= H < 2^32; throws otherwise. @param {string | undefined} raw */
 export function heightsOf(raw) {
-  const [h, k] = String(raw ?? "").split(",").map(Number);
-  if (!Number.isSafeInteger(h) || !Number.isSafeInteger(k) || k < 1 || k > h || h > 0xffff_ffff)
+  const parts = String(raw ?? "").split(",");
+  const [h, k] = parts.map(Number);
+  if (parts.length !== 2 || !Number.isSafeInteger(h) || !Number.isSafeInteger(k) || k < 1 || k > h || h > 0xffff_ffff)
     throw new Error(`named-run: ${NAMED_ENV}=${JSON.stringify(raw)} is not "H,K" with 1 <= K <= H < 2^32`);
   return { h, k };
 }
@@ -55,10 +56,29 @@ export function verdict(failed) {
   return { red, expected, code: red.length === 0 && expected === 1 ? 0 : 1 };
 }
 
-/** The test reporter (`--test-reporter`): one JSON line per failed test, a file's own failure included. */
+/**
+ * The run's exit code from the runner's spawnSync result and the reporter's file `out`: 0 only when the runner ended
+ * by itself with status 1 (node:test's exit with a failed test), the file exists and its verdict is 0. A runner killed
+ * by a signal, one that did not start, or one that wrote no file is red, whatever the file holds.
+ * @param {{ status: number | null, signal: string | null, error?: Error }} run @param {string} out
+ */
+export function judgeRun(run, out) {
+  let failed = null;
+  try {
+    failed = readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== "ENOENT") throw e;
+  }
+  const v = verdict(failed ?? []);
+  const ended = !run.error && run.signal === null && run.status === 1 && failed !== null;
+  return { ...v, wrote: failed !== null, code: ended && v.code === 0 ? 0 : 1 };
+}
+
+/** The test reporter (`--test-reporter`): one JSON line per failed test, a file's or a suite's own failure included;
+ *  a suite that failed only because a test in it failed ("subtestsFailed") is left out, the test is reported. */
 export default async function* failures(/** @type {AsyncIterable<{ type: string, data: any }>} */ source) {
   for await (const { type, data } of source) {
-    if (type === "test:fail" && data.details?.type !== "suite") yield `${JSON.stringify({ file: data.file ?? "", name: data.name })}\n`;
+    if (type === "test:fail" && data.details?.error?.failureType !== "subtestsFailed") yield `${JSON.stringify({ file: data.file ?? "", name: data.name })}\n`;
   }
 }
 
@@ -86,14 +106,18 @@ function main() {
   const dir = mkdtempSync(join(tmpdir(), "csd-idx-named-"));
   const out = join(dir, "failed.jsonl");
   const files = readdirSync(join(root, "test")).filter((f) => f.endsWith(".test.ts")).sort().map((f) => `test/${f}`);
-  const run = spawnSync(tsx, ["--test", "--test-reporter=spec", "--test-reporter-destination=stdout",
-    `--test-reporter=${pathToFileURL(fileURLToPath(import.meta.url)).href}`, `--test-reporter-destination=${out}`, ...files],
-  { cwd: root, env, stdio: "inherit" });
-  const failed = readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  rmSync(dir, { recursive: true, force: true });
-  const v = verdict(failed);
+  let run, v;
+  try {
+    run = spawnSync(tsx, ["--test", "--test-reporter=spec", "--test-reporter-destination=stdout",
+      `--test-reporter=${pathToFileURL(fileURLToPath(import.meta.url)).href}`, `--test-reporter-destination=${out}`, ...files],
+    { cwd: root, env, stdio: "inherit" });
+    v = judgeRun(run, out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   for (const f of v.red) console.error(`named-run: red: ${f.file}: ${f.name}`);
-  console.log(`named run (H ${a.h}, K ${a.k}): suite exit ${run.status}, ${v.red.length} red, ${v.expected} expected (${EXPECTED_RED.name})`);
+  if (!v.wrote) console.error("named-run: the runner wrote no list of failed tests");
+  console.log(`named run (H ${a.h}, K ${a.k}): suite exit ${run.status}${run.signal ? ` (${run.signal})` : ""}${run.error ? ` (${run.error.message})` : ""}, ${v.red.length} red, ${v.expected} expected (${EXPECTED_RED.name})`);
   process.exit(v.code);
 }
 

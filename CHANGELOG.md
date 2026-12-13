@@ -12,7 +12,8 @@ answer and stored row is as in 0.3.24. Rollback is a checkout of the release bef
 - `npm run test:named` (`scripts/named-run.mjs`): the suite with the installed csd-codec naming H 176,000 and K
   175,000 in every process it starts, whatever value the codec's lines hold, node_modules left as installed. It fails
   on any red but the one test that pins the codec's K and H as null, which the release that names them changes; CI's
-  sqlite job runs it. `test/named-run.test.ts`.
+  sqlite job runs it. It passes only when the test runner started, was not killed, exited with status 1 and wrote
+  its list of failures; a suite's own failure counts as red. `test/named-run.test.ts`.
 - `test/config-key-rules.test.ts`: the pin that the codec names neither K nor H is its own test.
 
 ## 0.3.24

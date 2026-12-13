@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { KEY_RECORDS_FROM, PQ_HEIGHT } from "@inversealtruism/csd-codec";
+import { useKeyRules } from "./_key-rules.js";
 
 process.env.CSD_INDEX_PG_SCHEMA = "t_config_key_rules";
-const { keyRulesFrom } = await import("../src/config.js");
+const { CFG, keyRulesFrom } = await import("../src/config.js");
 const NONE = { keyRecordsFrom: null, pqHeight: null };
 
 test("unset settings take the codec's named K and H; equal settings pass; a differing one stops the start", () => {
@@ -27,4 +28,14 @@ test("HAPPY PATH: with the codec's heights null the settings decide", () => {
   assert.deepEqual(keyRulesFrom({ keyRecordsFrom: 1000, pqHeight: 2000 }, NONE), { keyRecordsFrom: 1000, pqHeight: 2000 });
   assert.deepEqual(keyRulesFrom(NONE, NONE), NONE);
   assert.throws(() => keyRulesFrom({ keyRecordsFrom: null, pqHeight: 2000 }, NONE), /CSD_PQ_HEIGHT/);
+});
+
+test("useKeyRules sets a test's pair through the fold's check; what it returns puts the pair before back", async () => {
+  const before = CFG.keyRules;
+  const restore = await useKeyRules(3, 6);
+  assert.deepEqual(CFG.keyRules, { keyRecordsFrom: 3, pqHeight: 6 });
+  await assert.rejects(useKeyRules(null, 6), /CSD_PQ_HEIGHT/);
+  assert.deepEqual(CFG.keyRules, { keyRecordsFrom: 3, pqHeight: 6 });
+  restore();
+  assert.equal(CFG.keyRules, before);
 });
