@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { listenLocal } from "./_server.js";
+import { useKeyRules } from "./_key-rules.js";
 
 const DB = tmpDb("utxo");
 process.env.CSD_INDEX_DB = DB;
 process.env.CSD_INDEX_PG_SCHEMA = "t_utxo";
+await useKeyRules(null, null); // H unnamed: the address routes answer the Esplora shape (reward-wait.test.ts names H)
 
 const { buildApp } = await import("../src/server.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");

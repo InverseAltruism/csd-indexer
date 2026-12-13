@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.25
+
+Operator: tests and a test script only; no code under `src/` changed, no schema change, nothing to migrate. Every
+answer and stored row is as in 0.3.24. Rollback is a checkout of the release before.
+
+- Every test states the K and H it means: `test/_key-rules.ts` `useKeyRules` sets `CFG.keyRules` to the test's pair
+  through config's own check, where the key map's tests set `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT`, which stop
+  the start once they differ from a height the pinned csd-codec names. The tests of the address routes' Esplora shape
+  state H unnamed. A setting that differs from a named codec height still stops the start.
+- `npm run test:named` (`scripts/named-run.mjs`): the suite with the installed csd-codec naming H 176,000 and K
+  175,000 in every process it starts, whatever value the codec's lines hold, node_modules left as installed. It fails
+  on any red but the one test that pins the codec's K and H as null, which the release that names them changes; CI's
+  sqlite job runs it. It passes only when the test runner started, was not killed, exited with status 1 and wrote
+  its list of failures; a suite's own failure counts as red. `test/named-run.test.ts`.
+- `test/config-key-rules.test.ts`: the pin that the codec names neither K nor H is its own test.
+
 ## 0.3.24
 
 Operator: a schema change that applies itself. The first start adds the column `proposals.locktime` (an `ALTER TABLE

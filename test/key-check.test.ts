@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
+import { useKeyRules } from "./_key-rules.js";
 
 type Binding = { commitment: string; txid: string; height: number };
 let CHAIN: Blk[] = [];
@@ -41,8 +42,7 @@ process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("key-check");
 process.env.CSD_INDEX_PG_SCHEMA = "t_key_check";
 process.env.CSD_INDEX_FROM = "0";
-process.env.CSD_KEY_RECORDS_FROM = "2";
-process.env.CSD_PQ_HEIGHT = "50";
+await useKeyRules(2, 50);
 
 const { syncOnce, indexedHeight } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");

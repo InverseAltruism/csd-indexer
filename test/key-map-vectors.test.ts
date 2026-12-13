@@ -8,8 +8,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { KEY_RECORD_FOLD_CASES, KEY_RECORD_REFUSED_FOLDS } from "@inversealtruism/csd-vectors";
 import { applyKeyRecords, emptyKeyRecordState } from "@inversealtruism/csd-light";
+import { KEY_RECORDS_FROM, PQ_HEIGHT } from "@inversealtruism/csd-codec";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, id, mockNode } from "./_repeat-chain.js";
+import { UNNAMED } from "./_key-rules.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -110,8 +112,10 @@ const refusedRules = KEY_RECORD_REFUSED_FOLDS.filter((r) => {
   try { applyKeyRecords(emptyKeyRecordState(), [], r.rules); return false; } catch { return true; }
 });
 
-test("rules no node build can have stop the start; unset K and H start with nothing counted", () => {
+test("rules no node build can have stop the start; unset K and H start with the codec's", async () => {
   assert.ok(refusedRules.length >= 4, `refused rule cases: ${refusedRules.map((r) => r.name).join(", ")}`);
+  const { keyRulesFrom } = await import("../src/config.js");
+  for (const r of refusedRules) assert.throws(() => keyRulesFrom(r.rules, UNNAMED), /CSD_KEY_RECORDS_FROM|CSD_PQ_HEIGHT/, r.name);
   const env = (k: unknown, h: unknown): Record<string, string> => {
     const e: Record<string, string> = {};
     for (const [n, v] of Object.entries(process.env)) if (v !== undefined && !n.startsWith("CSD_")) e[n] = v;
@@ -126,11 +130,14 @@ test("rules no node build can have stop the start; unset K and H start with noth
     assert.match(out.stderr, /CSD_KEY_RECORDS_FROM|CSD_PQ_HEIGHT/, r.name);
   }
   for (const bad of ["1e3", "0x10", "12a", "-5"]) assert.notEqual(probe(env(bad, null)).status, 0, `K=${bad}`);
-  const honest = probe(env(1000, 2000));
+  // Settings that start: the codec's own pair when it names one, else any pair the fold takes.
+  const codec = { keyRecordsFrom: KEY_RECORDS_FROM, pqHeight: PQ_HEIGHT };
+  const pair = KEY_RECORDS_FROM === null ? { keyRecordsFrom: 1000, pqHeight: 2000 } : codec;
+  const honest = probe(env(pair.keyRecordsFrom, pair.pqHeight));
   assert.equal(honest.status, 0, honest.stderr);
-  assert.deepEqual(JSON.parse(honest.stdout).keyRules, { keyRecordsFrom: 1000, pqHeight: 2000 });
-  const kOnly = probe(env(1000, null));
-  assert.deepEqual(JSON.parse(kOnly.stdout).keyRules, { keyRecordsFrom: 1000, pqHeight: null });
+  assert.deepEqual(JSON.parse(honest.stdout).keyRules, pair);
+  const kOnly = probe(env(pair.keyRecordsFrom, null));
+  assert.deepEqual(JSON.parse(kOnly.stdout).keyRules, { keyRecordsFrom: pair.keyRecordsFrom, pqHeight: PQ_HEIGHT });
   const unset = probe({ ...env(null, null), CSD_KEY_RECORDS_FROM: " ", CSD_PQ_HEIGHT: "" });
-  assert.deepEqual(JSON.parse(unset.stdout).keyRules, { keyRecordsFrom: null, pqHeight: null });
+  assert.deepEqual(JSON.parse(unset.stdout).keyRules, codec);
 });

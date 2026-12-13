@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
+import { useKeyRules } from "./_key-rules.js";
 
 const X = "0x" + "d4".repeat(20), Y = "0x" + "e6".repeat(20);
 const rec = (tag: string, prev: string, commitment: string): Tx => ({
@@ -27,7 +28,7 @@ process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("key-map-floor");
 process.env.CSD_INDEX_PG_SCHEMA = "t_key_map_floor";
 process.env.CSD_INDEX_FROM = "2";
-process.env.CSD_KEY_RECORDS_FROM = "1";
+await useKeyRules(1, null);
 
 const { syncOnce } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");

@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
+import { useKeyRules } from "./_key-rules.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -15,7 +16,7 @@ process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("txid-case");
 process.env.CSD_INDEX_PG_SCHEMA = "t_txid_case";
 process.env.CSD_INDEX_FROM = "0";
-process.env.CSD_KEY_RECORDS_FROM = "1";
+await useKeyRules(1, null);
 
 const { syncOnce, indexedHeight } = await import("../src/indexer.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");

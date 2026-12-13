@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
+import { useKeyRules } from "./_key-rules.js";
 
 
 let CHAIN: Blk[] = [];
@@ -19,8 +20,7 @@ process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("proposal-locktime");
 process.env.CSD_INDEX_PG_SCHEMA = "t_proposal_locktime";
 process.env.CSD_INDEX_FROM = "0";
-process.env.CSD_KEY_RECORDS_FROM = "3";
-process.env.CSD_PQ_HEIGHT = "6";
+await useKeyRules(3, 6);
 
 const { syncOnce } = await import("../src/indexer.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");

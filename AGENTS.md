@@ -82,7 +82,7 @@ setting with its default (2), the ingest and reorg flows (3) and the API's maint
   tip), `src/server.ts` (the Express app and every route), `src/stream.ts` and `src/events.ts` (the event bus, SSE
   and WS `/ws`, with their caps).
 - `public/explorer.html`: the single-file explorer served at `/`.
-- `test/*.test.ts`: the offline suite; `test/_*.mjs`: live gates, run by hand; `scripts/`: the dash and path check.
+- `test/*.test.ts`: the offline suite; `test/_*.mjs`: live gates, run by hand; `scripts/`: the dash and path check and the named run (Testing).
 
 ## Invariants and red lines
 
@@ -259,6 +259,11 @@ CSD_INDEX_PG=postgres://... npx tsx src/cli.ts index   # Postgres mode
 ## Testing
 
 - `npm test` globs `test/*.test.ts`; never hand-list files (incident 7).
+- A test states the K and H it means with `test/_key-rules.ts` `useKeyRules`, which sets `CFG.keyRules` through
+  config's own check; never through `CSD_KEY_RECORDS_FROM` or `CSD_PQ_HEIGHT`, which stop the start once they differ
+  from a height the pinned codec names. `npm run test:named` (`scripts/named-run.mjs`, a CI step of the sqlite job) runs
+  the suite with the installed csd-codec naming H 176,000 and K 175,000 in every process, whatever value its lines
+  hold, and fails on any red but `test/config-key-rules.test.ts`'s pin that the codec names neither.
 - Test files run concurrently. On Postgres every file that touches the store sets its own `CSD_INDEX_PG_SCHEMA` before
   importing `src/`; files left on the default `public` schema read each other's `blocks` rows (incident 8).
 - CI runs the whole suite twice, a sqlite job and a postgres job against a postgres:16 service, plus the exact-pin

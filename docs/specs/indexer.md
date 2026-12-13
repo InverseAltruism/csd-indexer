@@ -480,6 +480,20 @@ COMMIT by hand.
   `chromium_headless_shell` under `~/.cache/ms-playwright/` (the revision is in
   `node_modules/playwright-core/browsers.json`), and `PLAYWRIGHT_CHROMIUM` names another build. On a shared host,
   `playwright-core install` without `--no-remove` deletes the other cached browser builds.
+- K and H in a test: `test/_key-rules.ts` `useKeyRules(k, h)` sets `CFG.keyRules`, which every route and the key check
+  read per call, to the pair after `keyRulesFrom`'s check against a codec that names neither (it returns what puts the
+  pair before back, for a call inside a test), so a test means the same
+  heights whatever the installed csd-codec names; a test of the address routes' Esplora shape states H unnamed. The
+  settings are not a way in for tests: one that differs from a height the codec names stops the start.
+- The named run, `npm run test:named` (`scripts/named-run.mjs`): every process of `npm test` loads
+  `scripts/named-codec.mjs` through `NODE_OPTIONS`, which reads the installed csd-codec's ESM build with
+  `var PQ_HEIGHT = ...;` and `var KEY_RECORDS_FROM = ...;` set to H and K (default 176,000 and 175,000, `--h` and `--k`
+  to change them; any value the line holds, `null`, digits or esbuild's `176e3`, and the run stops unless each line
+  occurs once) and puts the CJS build, named the same way, in the require cache; node_modules stay as installed. It
+  first checks that a process reads the named pair from both builds, and exits 0 only when the runner ended by itself
+  with status 1 and its reporter's list holds one failure, `test/config-key-rules.test.ts` "the pinned csd-codec names
+  neither K nor H" (the release that names them changes it). The list holds every failed test and every file or suite
+  that failed on its own (a throwing hook or body); a suite that failed only through a test in it is left out. CI's sqlite job runs it after `npm test`. `test/named-run.test.ts`.
 - CI (`.github/workflows/ci.yml`): a sqlite job and a postgres job against a postgres:16 service run the whole suite,
   plus the exact-pin step and a `secrets` job (the gitleaks release binary, sha256-checked, over the full history of
   every branch with `.gitleaks.toml`). `test/ci-workflow.test.ts` pins the workflow's shape.

@@ -34,6 +34,11 @@ jobs:
       - name: test (offline, deterministic; glob, no hand-listing)
         run: npm test
         env: { EXPLORER_BROWSER_REQUIRED: "1" }
+      # The suite again with csd-codec naming H and K at test heights (scripts/named-run.mjs); it fails on any red but the
+      # one pin that the codec names neither, so the release that names them changes only that pin.
+      - name: test with H and K named
+        run: npm run test:named
+        env: { EXPLORER_BROWSER_REQUIRED: "1" }
       # The determinism deps (codec, crypto, light) are exact-pinned to the ecosystem's lockstep versions: a caret floats
       # on a fresh install. test/ci-workflow.test.ts runs this script.
       - name: determinism deps exact-pinned (no caret)
