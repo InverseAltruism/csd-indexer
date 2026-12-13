@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { spyStore } from "./_store-spy.js";
+import { useKeyRules } from "./_key-rules.js";
 
 let CHAIN: Blk[] = [];
 let DELAY_MS = 0, HANG = false;
@@ -39,10 +40,9 @@ process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("key-check-budget");
 process.env.CSD_INDEX_PG_SCHEMA = "t_key_check_budget";
 process.env.CSD_INDEX_FROM = "0";
-process.env.CSD_KEY_RECORDS_FROM = "2";
-process.env.CSD_PQ_HEIGHT = "50";
 process.env.CSD_KEY_CHECK_MAX = "6";
 process.env.CSD_KEY_CHECK_BUDGET_MS = "800";
+await useKeyRules(2, 50);
 
 const { syncOnce } = await import("../src/indexer.js");
 const { store, resetStoreForTests, closeDb } = await import("../src/db.js");

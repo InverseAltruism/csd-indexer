@@ -9,6 +9,7 @@ import { tmpDb } from "./_tmpdb.js";
 import { type Blk, block, coinbase, id, mockNode, repeatChain, spend } from "./_repeat-chain.js";
 import { writeDropping } from "./_held.js";
 import { listenLocal } from "./_server.js";
+import { useKeyRules } from "./_key-rules.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -16,6 +17,7 @@ process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("addrtotals");
 process.env.CSD_INDEX_PG_SCHEMA = "t_address_totals";
 process.env.CSD_INDEX_FROM = "0";
+await useKeyRules(null, null); // H unnamed: the address routes answer the Esplora shape (reward-wait.test.ts names H)
 
 const { writeBlock, unwindAbove, syncOnce, indexedHeight, ADDRESS_AT } = await import("../src/indexer.js");
 const { store, resetStoreForTests, closeDb, addressTotalsSql, ADDRESS_TOTALS_ALL, totalsRebuildSql } = await import("../src/db.js");

@@ -1,5 +1,5 @@
 // The key map on the call shape production runs: syncOnce against a mock node over a chain whose transactions carry
-// their real txids, K and H set as the settings an operator gives (CSD_KEY_RECORDS_FROM=3, CSD_PQ_HEIGHT=6), and the
+// their real txids, K 3 and H 6 in CFG.keyRules, where the settings put them (test/_key-rules.ts), and the
 // answers of /key/:a, /exposure and /health. The records are csd-vectors' frozen binding transaction re-pointed at coins
 // of this chain. A reorganization that drops a record's block drops what it bound.
 import { test } from "node:test";
@@ -10,6 +10,7 @@ import { KEY_RECORD_BINDING_TX, KEY_RECORD_KEY_A, KEY_RECORD_KEY_B } from "@inve
 import { tmpDb } from "./_tmpdb.js";
 import { type Blk, type Tx, block, id, mockNode } from "./_repeat-chain.js";
 import { listenLocal } from "./_server.js";
+import { useKeyRules } from "./_key-rules.js";
 
 let CHAIN: Blk[] = [];
 const node = await mockNode(() => CHAIN);
@@ -17,8 +18,7 @@ process.env.CSD_RPC = node.url;
 process.env.CSD_INDEX_DB = tmpDb("key-map");
 process.env.CSD_INDEX_PG_SCHEMA = "t_key_map";
 process.env.CSD_INDEX_FROM = "0";
-process.env.CSD_KEY_RECORDS_FROM = "3";
-process.env.CSD_PQ_HEIGHT = "6";
+await useKeyRules(3, 6);
 
 const { syncOnce, indexedHeight } = await import("../src/indexer.js");
 const { resetStoreForTests, closeDb } = await import("../src/db.js");
