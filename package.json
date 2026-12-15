@@ -1,6 +1,6 @@
 {
   "name": "csd-indexer",
-  "version": "0.3.25",
+  "version": "0.3.26",
   "private": true,
   "type": "module",
   "description": "Standalone, reorg-safe indexer + explorer for Compute Substrate (CSD), L2 of the no-fork ecosystem. Serves the Esplora REST contract plus merkle inclusion proofs for the L0 light client, per-attester data and address history.",
@@ -19,9 +19,9 @@
     "test:named": "node scripts/named-run.mjs"
   },
   "dependencies": {
-    "@inversealtruism/csd-codec": "0.1.23",
-    "@inversealtruism/csd-crypto": "0.1.26",
-    "@inversealtruism/csd-light": "0.1.34",
+    "@inversealtruism/csd-codec": "0.1.24",
+    "@inversealtruism/csd-crypto": "0.1.27",
+    "@inversealtruism/csd-light": "0.1.35",
     "express": "^4.21.2",
     "pg": "^8.21.0",
     "tsx": "^4.19.2",

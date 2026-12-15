@@ -1,7 +1,7 @@
 // scripts/named-run.mjs, the suite run with csd-codec naming H and K: the codec's lines are named whatever value they
 // hold (null, decimal digits or esbuild's 176e3 form) and a form that does not occur exactly once stops the run; every
 // process the run starts reads the named heights through both builds of the codec; the run passes only when the codec's
-// null pin is its one failure.
+// pin of the release's heights is its one failure.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -45,7 +45,7 @@ test("HAPPY PATH: a process of the run reads the named heights from the codec's 
   assert.equal(r.stdout.trim(), "[9000,8000,9000,8000]", r.stderr);
 });
 
-test("the run passes only with the codec's null pin as its one failure", () => {
+test("the run passes only with the codec's pin as its one failure", () => {
   const pin = { file: `/x/${EXPECTED_RED.file}`, name: EXPECTED_RED.name };
   assert.equal(verdict([pin]).code, 0);
   assert.equal(verdict([]).code, 1, "the pin passed: the codec was not named");

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.26
+
+Operator: the server's packages move, so `npm ci` in the live tree and a restart through `restart-logged.sh`, in the
+deploy round before H. No schema change, nothing to migrate. `CSD_KEY_RECORDS_FROM` and `CSD_PQ_HEIGHT` are 165000
+and 168000 or unset: a setting that differs from a height the pinned csd-codec names stops the start.
+
+- Pins `@inversealtruism/csd-codec` 0.1.24, which names K 165,000 and H 168,000, with csd-crypto 0.1.27 and
+  csd-light 0.1.35. The key map counts key records from K, and the address routes add `waiting` to `chain_stats`
+  and to each UTXO row, as they do with `CSD_PQ_HEIGHT` set.
+- The codec's pin in `test/config-key-rules.test.ts` names K 165,000 and H 168,000, and `scripts/named-run.mjs`
+  expects that pin as its one red, since its test heights differ.
+
 ## 0.3.25
 
 Operator: tests and a test script only; no code under `src/` changed, no schema change, nothing to migrate. Every

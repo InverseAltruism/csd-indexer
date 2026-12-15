@@ -35,7 +35,7 @@ jobs:
         run: npm test
         env: { EXPLORER_BROWSER_REQUIRED: "1" }
       # The suite again with csd-codec naming H and K at test heights (scripts/named-run.mjs); it fails on any red but the
-      # one pin that the codec names neither, so the release that names them changes only that pin.
+      # codec's pin of the heights the node's release names, which the test heights differ from.
       - name: test with H and K named
         run: npm run test:named
         env: { EXPLORER_BROWSER_REQUIRED: "1" }

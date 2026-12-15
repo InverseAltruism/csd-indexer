@@ -492,7 +492,7 @@ COMMIT by hand.
   occurs once) and puts the CJS build, named the same way, in the require cache; node_modules stay as installed. It
   first checks that a process reads the named pair from both builds, and exits 0 only when the runner ended by itself
   with status 1 and its reporter's list holds one failure, `test/config-key-rules.test.ts` "the pinned csd-codec names
-  neither K nor H" (the release that names them changes it). The list holds every failed test and every file or suite
+  the K and H of the node's release" (K 165,000 and H 168,000; the test heights differ). The list holds every failed test and every file or suite
   that failed on its own (a throwing hook or body); a suite that failed only through a test in it is left out. CI's sqlite job runs it after `npm test`. `test/named-run.test.ts`.
 - CI (`.github/workflows/ci.yml`): a sqlite job and a postgres job against a postgres:16 service run the whole suite,
   plus the exact-pin step and a `secrets` job (the gitleaks release binary, sha256-checked, over the full history of

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The suite with H and K named: `npm test` with the installed csd-codec's PQ_HEIGHT and KEY_RECORDS_FROM set to test
 // heights in every process the run starts (scripts/named-codec.mjs, loaded through NODE_OPTIONS), node_modules left
-// as installed. Exits 1 on any failed test but EXPECTED_RED, the pin that the pinned codec names neither, which the
-// release that names them changes, and also when that pin passes: then the codec was not named.
+// as installed. Exits 1 on any failed test but EXPECTED_RED, the pin of the heights the node's release names, which
+// the test heights differ from, and also when that pin passes: then the codec was not named.
 // Run: node scripts/named-run.mjs [--h <H>] [--k <K>]   (npm run test:named)
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -16,7 +16,7 @@ export const TEST_K = 175_000;
 /** The environment variable that carries "H,K" to scripts/named-codec.mjs in each process. */
 export const NAMED_ENV = "NAMED_RUN_HEIGHTS";
 
-export const EXPECTED_RED = { file: "test/config-key-rules.test.ts", name: "the pinned csd-codec names neither K nor H" };
+export const EXPECTED_RED = { file: "test/config-key-rules.test.ts", name: "the pinned csd-codec names the K and H of the node's release" };
 
 /**
  * csd-codec's built source with PQ_HEIGHT and KEY_RECORDS_FROM set to `h` and `k`, whatever value each line holds
