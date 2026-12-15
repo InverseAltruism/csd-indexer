@@ -263,7 +263,7 @@ CSD_INDEX_PG=postgres://... npx tsx src/cli.ts index   # Postgres mode
   config's own check; never through `CSD_KEY_RECORDS_FROM` or `CSD_PQ_HEIGHT`, which stop the start once they differ
   from a height the pinned codec names. `npm run test:named` (`scripts/named-run.mjs`, a CI step of the sqlite job) runs
   the suite with the installed csd-codec naming H 176,000 and K 175,000 in every process, whatever value its lines
-  hold, and fails on any red but `test/config-key-rules.test.ts`'s pin that the codec names neither.
+  hold, and fails on any red but `test/config-key-rules.test.ts`'s pin of the heights the node's release names.
 - Test files run concurrently. On Postgres every file that touches the store sets its own `CSD_INDEX_PG_SCHEMA` before
   importing `src/`; files left on the default `public` schema read each other's `blocks` rows (incident 8).
 - CI runs the whole suite twice, a sqlite job and a postgres job against a postgres:16 service, plus the exact-pin

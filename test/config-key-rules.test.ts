@@ -18,10 +18,11 @@ test("unset settings take the codec's named K and H; equal settings pass; a diff
   assert.throws(() => keyRulesFrom({ keyRecordsFrom: null, pqHeight: 2001 }, codec), /CSD_PQ_HEIGHT=2001 differs from 2000/);
 });
 
-// The one test the release that names K and H changes (scripts/named-run.mjs expects it red and nothing else).
-test("the pinned csd-codec names neither K nor H", () => {
-  assert.equal(KEY_RECORDS_FROM, null);
-  assert.equal(PQ_HEIGHT, null);
+// The pin of the heights the node's release names; scripts/named-run.mjs names other heights and expects it red and
+// nothing else.
+test("the pinned csd-codec names the K and H of the node's release", () => {
+  assert.equal(KEY_RECORDS_FROM, 165_000);
+  assert.equal(PQ_HEIGHT, 168_000);
 });
 
 test("HAPPY PATH: with the codec's heights null the settings decide", () => {
