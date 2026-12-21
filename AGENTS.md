@@ -57,6 +57,10 @@ laundered: every read carries an honest trust level and UI gates fail closed.
   attestation lists come from here); cairn, the web front door (network figures, `/api/headers` and `/api/blocks`,
   the market data, the faucet when it is on, and the public GET-only allowlisted proxy `/explorer/api/*`); the
   explorer page; cairn-sdk's indexer namespace; monitoring and failover clients, which key off `/health`.
+- The wallet (cairn-wallet 0.4.1 and later) reads `/proposals` of the key topic, `/key/:a` and `/address/:a` through
+  the front door, and an installed copy reads them as it was built: a change of the fields, types, order, cursor or
+  statuses that `test/wallet-contract.test.ts` pins needs a wallet release first. Its transaction and address links open
+  the explorer's `#/tx/<txid>` and `#/address/<address>`, which stay as they are for the same reason.
 - Retired: cairn-cli (deprecated on npm) and csd-bridge (its bridge contracts are testnet, but its swap scripts spend
   real mainnet CSD, so it is not "testnet-only").
 - Both backends must produce identical API responses. SQLite is the default for dev, CI and third-party deployments;

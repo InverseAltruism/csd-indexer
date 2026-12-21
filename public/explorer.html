@@ -663,11 +663,12 @@ function searchHash(raw){
 function doSearch(e){e.preventDefault();const q=$('#q').value.trim();if(!q)return false;
   location.hash=searchHash(q);
   $('#q').value='';return false;}
-// A query that is no number, hash or name: a domain when the indexer knows it (its /domains), else a miss naming it.
+// A query that is no number, hash or name: a domain when the indexer holds a proposal in it, else a miss naming it. Its
+// /domains lists only the largest.
 async function searchPage(v,raw){
   let q=raw; try{ q=decodeURIComponent(raw); }catch{ /* a malformed escape: the query as typed */ }
-  const doms=await j('/domains');
-  if(Array.isArray(doms)&&doms.some((d)=>d&&d.domain===q)){ location.replace('#/domain/'+encodeURIComponent(q)); return; }
+  const held=await j('/domain/'+encodeURIComponent(q)+'/proposals?limit=1');
+  if(Array.isArray(held)&&held.length){ location.replace('#/domain/'+encodeURIComponent(q)); return; }
   // the query is the reader's own words, so it reads in quotes, not as an identifier
   v.innerHTML=missPanel(q,`No block, transaction, address, .csd name or domain on this indexer matches \u201c${esc(q)}\u201d.`);
 }
@@ -1069,9 +1070,12 @@ function keysPanel(e){
   const from=e.key_records_from==null?'No key record counts yet: records count only from a height a later release will name.'
     :`Key records count from block ${fmtInt(e.key_records_from)}.`;
   const bad=Number(e.records_unreadable)||0;
+  // from the block at H on, a bound address's old key spends nothing; until then the note names what is to come
+  const since=e.pq_height!=null&&Number(e.height)>=Number(e.pq_height)
+    ?`Since block ${fmtInt(e.pq_height)}`:'From the fork height, a planned upgrade of the chain to post-quantum signatures,';
   const unread=bad>0?` ${plural(bad,'key record','key records')} could not be read and ${bad===1?'is':'are'} left out of these figures.`:'';
-  return `<div class="panel" id="keys-panel">${head}<dl class="facts">${fact('Key shown',e.key_shown,'that have spent')}${fact('Key not shown',e.key_not_shown,'that never spent')}${fact('Bound',e.bound,'with a binding')}</dl>
-    <div class="muted">An address shows its public key on chain when it spends a coin. The coins of bound addresses are part of Key shown, and Bound counts every bound address, also one that holds nothing. From the fork height, a planned upgrade of the chain to post-quantum signatures, only its bound key can spend from a bound address. ${from}${unread}</div></div>`;
+  return `<div class="panel" id="keys-panel">${head}<dl class="facts">${fact('Key shown',e.key_shown,'that have spent')}${fact('Key not shown',e.key_not_shown,'that never spent')}${fact('Upgraded (bound)',e.bound,'with a binding')}</dl>
+    <div class="muted">An address shows its public key on chain when it spends a coin. The coins of bound addresses are part of Key shown, and Upgraded (bound) counts every bound address, also one that holds nothing. ${since} only its bound key can spend from a bound address. ${from}${unread}</div></div>`;
 }
 // A separator that stays with the words after it when the row wraps.
 const SEP='<span class="dim">\u00b7&nbsp;';
@@ -1086,7 +1090,7 @@ function keyRows(stats,k){
   let bind, earlier='';
   if(k===FAILED||!isObj(k)||!Array.isArray(k.records)) bind=unreadLine("this address's binding");
   else if(isObj(k.key)){
-    bind=`Bound ${SEP}key commitment</span> ${bindingLine(k.key)}`;
+    bind=`Upgraded (bound) ${SEP}key commitment</span> ${bindingLine(k.key)}`;
     const had=k.records.filter((r)=>isObj(r)&&r.binds===true&&r.txid!==k.key.txid).reverse();
     const cut=k.records_cut===true?`<div class="dim">This indexer lists the first ${fmtInt(k.records.length)} of ${plural(k.records_total,'key record','key records')}; keys set after those are not shown.</div>`:'';
     if(had.length||cut) earlier=`<div>earlier keys</div><div class="v" id="keyhad">${had.map((r)=>`<div>${bindingLine(r)}</div>`).join('')}${cut}</div>`;
@@ -1692,7 +1696,7 @@ async function namePage(v,label){
   paintNames(v);
 }
 // A domain's proposals, newest first: the indexer's newest 100, then 100 more a read (its limit, up to 10,000). The count
-// is the domain's total from /domains; without it the heading says how many are shown.
+// is the domain's total from /domains, which lists the largest; without it the heading says how many are shown.
 const DOMAIN_PAGE=100, DOMAIN_MAX=10000;
 async function domainPage(v,d){
   const path='/domain/'+encodeURIComponent(d)+'/proposals';

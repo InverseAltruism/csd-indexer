@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.27
+
+Operator: a checkout and a restart; the dependencies are those of 0.3.26, no schema change, nothing to migrate. The
+explorer page changes at the checkout. Rollback is a checkout of the release before.
+
+- `GET /domains` lists the 500 domains with the most proposals; it listed every domain, and a domain costs one
+  transaction's fee. An index with 500 domains or fewer answers as before. `/domain/:d/proposals` and the feeds read
+  any domain by its name, as before.
+- Explorer: the search opens a domain when the indexer holds a proposal in it, whether or not `/domains` lists it.
+- Explorer: a bound address and the census of bound addresses read "Upgraded (bound)". Once the index has reached the
+  fork height the census says since which block only its bound key can spend from a bound address, where it still
+  called the upgrade planned.
+- `test/wallet-contract.test.ts` pins what the wallet reads from `/proposals`, `/key/:a` and `/address/:a`: the
+  fields, their types and order, the cursor, the 409 after a replaced block, the marks of a cut list and of an
+  unreadable record, an empty list and an unknown address. A change of these needs a wallet release first.
+
 ## 0.3.26
 
 Operator: the server's packages move, so `npm ci` in the live tree and a restart through `restart-logged.sh`, in the

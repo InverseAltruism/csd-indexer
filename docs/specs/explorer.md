@@ -69,7 +69,8 @@ is a direct hit on the indexer.
 The layout follows the approved design preview's explorer.
 
 - The search, with `/` to focus it: a number, hash or address as pasted, a .csd name in one word; else `#/search/`
-  opens a domain only when `/domains` lists it and otherwise reads "Nothing found" naming the query.
+  opens a domain only when the indexer holds a proposal in it (one read of its newest, since `/domains` lists only the
+  largest) and otherwise reads "Nothing found" naming the query.
 - A four-figure strip.
 - Latest blocks beside the CairnX activity. The activity is a ledger as the preview's latest transactions: the family
   label in its own column, the record in words, the transaction; `HOME_ROWS` rows each of one height, the record cut
@@ -97,7 +98,7 @@ The layout follows the approved design preview's explorer.
   check, never an empty answer. `/blocks/recent` comes from the indexer serving the page, so any failure of it (a 404
   or a 200 without a list included) is the failed state, with no block-by-block reads.
 - A domain with no proposals is a miss too. A domain's ledger shows the indexer's newest 100 with the total from
-  `/domains` ("Latest 100" without it) and Load more (100 more a read, the indexer's `limit`, up to 10,000).
+  `/domains` ("Latest 100" without it, or for a domain past the 500 it lists) and Load more (100 more a read, the indexer's `limit`, up to 10,000).
 
 ## 7. Reads of the front door's siblings
 
@@ -160,20 +161,23 @@ indexer's own `/exposure` and `/key/:a`.
 
 - The home has a Public keys panel right after the CSD section (`keysPanel`), from `/exposure`: the coins at addresses
   that have spent (their public key is on chain), at addresses that never spent, and at bound addresses, each with its
-  count of addresses, at the census's block. The first two split the coins held; Bound does not add to them: a key
-  record spends a coin of its author, so every bound address has spent and its coins are part of Key shown, and Bound
+  count of addresses, at the census's block. The third is named "Upgraded (bound)", the wallet's word beside the
+  protocol's. The first two split the coins held; the third does not add to them: a key
+  record spends a coin of its author, so every bound address has spent and its coins are part of Key shown, and it
   counts every bound address, one that holds nothing included, where the other two count only addresses that hold
-  coins. The note says so, says in one clause what the fork height is (a planned upgrade of the chain to post-quantum
-  signatures, from which only its bound key spends from a bound address), and then, with `key_records_from` (K) null,
+  coins. The note says so, says since which block (`pq_height`, H) only its bound key spends from a bound address, or,
+  with the census's block below H or H null, that this comes with a planned upgrade of the chain, and then, with `key_records_from` (K) null,
   that no key record counts yet, or with K set from which block records count. With `records_unreadable` above 0 it
   adds how many key records could not be read and are left out of the figures.
 - An address page has more rows (`keyRows`). "public key": "Shown" when `chain_stats.spent` is above 0, else "Not
   shown". The census counts an address as shown when any of its outputs is spent, so the two differ only for an
   address whose only spent outputs held 0 base units; `/address/:a` serves no count of spent outputs. "binding", from
-  `/key/:a`: "Bound" with the key commitment (copyable), the record's transaction and its block; with K set and no
+  `/key/:a`: "Upgraded (bound)" with the key commitment (copyable), the record's transaction and its block; with K set and no
   binding, "Not bound", how many key records the address has and that they were made before block K, so none counts;
   with K null (the indexer has not been told K), "Not bound" and either that no key record counts yet or, with records,
-  that none counts yet and that a record made before key records count never will (a record below K never binds). "earlier keys", shown when the address had a key
+  that none counts yet and that a record made before key records count never will (a record below K never binds). "Not
+  bound" is not called "not upgraded": an address made from a new key has no record and needs none, and the indexer
+  cannot tell it from an old one. "earlier keys", shown when the address had a key
   before its current one: each record that bound other than the current binding, newest first, with its commitment,
   transaction and block; when the route cut its list (`records_cut`, past 1,000 records) the row says that keys set
   after those records are not shown. A "·" separator is joined to the word after it, so a wrapped row never ends in one.

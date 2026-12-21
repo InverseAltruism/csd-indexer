@@ -238,7 +238,8 @@ The endpoint list for integrators is `README.md` "The API"; keep it in step with
   answers are as before, field for field (`test/address-utxo.test.ts`, `test/reward-wait.test.ts`). A repeated
   coinbase keeps its first height here (first occurrence) where the node's coin takes the later one; repeats are
   historical, far below any H. `COINBASE_MATURITY` is csd-codec's.
-- CSD extras: `/domains`; `/domain/:d/proposals`; `/proposal/:id[/attestations]`, keyset-paginated, which is how the
+- CSD extras: `/domains` (the `DOMAINS_MAX` domains with the most proposals: a domain costs one transaction's fee, so
+  their number has no bound; `test/domains-order.test.ts`); `/domain/:d/proposals`; `/proposal/:id[/attestations]`, keyset-paginated, which is how the
   CairnX resolver fetches complete attestation lists; `/blocks/at-or-after/:time` (the lowest height whose time is at
   or after, over `idx_blocks_time`); `/proposals` and `/attestations` (chain order, a snapshot block `at` and an
   `after=<height>:<pos>` keyset that needs the hashed snapshot `at=<height>:<hash>` (400 without, and 400 for a
