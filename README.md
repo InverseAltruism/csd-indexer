@@ -108,7 +108,8 @@ The extras:
   block (this is what light clients and the in-browser verifier use).
 - `GET /proposal/:id` and `/proposal/:id/attestations`: a proposal and the individual attestations
   behind it (the node only gives totals), paginated with `limit`, `after_height` and `after_txid`.
-- `GET /domains`, `/domain/:d/proposals`: browse posts by category.
+- `GET /domains`, `/domain/:d/proposals`: browse posts by category. `/domains` lists the 500 domains with the most
+  proposals, each with its count; any domain's proposals are read by its name, listed or not.
 - `GET /blocks/at-or-after/:time`: the lowest-height block whose time (unix seconds) is at or after
   `time`, as `{ height, hash, time, tip_height }`, or 404 when there is none. Block times are not
   monotonic, so this is not the block after the last one at or before `time`. The indexer indexes to
@@ -250,8 +251,8 @@ answer the page says it could not check, never that a name is free. A search tha
 or name opens a category only when this indexer holds one by that name, and otherwise says that nothing matches.
 The home shows how many coins sit at addresses that have shown their public key by spending, at addresses that never
 spent, and at bound addresses (`/exposure`); an address page says whether the address has shown its public key and
-whether it is bound (`/key/:a`) and to which keys it was bound before, and, until a release names the height from which
-key records count, that none counts yet.
+whether it is upgraded, that is bound to a new key (`/key/:a`), and to which keys it was bound before, and, until a
+release names the height from which key records count, that none counts yet.
 
 Served through the cairn front door (https://cairn-substrate.com/explorer) it also shows the CSD price in USD
 with the venue and time beside every figure, and charts of the emission schedule, the CSD/USD price, the network

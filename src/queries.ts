@@ -300,12 +300,16 @@ export const REPUTATION_WINDOW = 200;
 export async function attestationsBy(addr: string, limit: number): Promise<any[]> {
   return jsonSafeAll(await store().all("SELECT * FROM attestations WHERE attester=? ORDER BY height DESC, txid ASC LIMIT ?", addr.toLowerCase(), limit));
 }
+/** Domains /domains answers at most, those with the most proposals. A domain costs its author one transaction's fee, so
+ *  their number has no bound; one past these is still read by name (proposalsByDomain, the feeds). */
+export const DOMAINS_MAX = 500;
 // More proposals first, a tie in UTF-8 byte order: SQLite's ORDER BY compares bytes and Postgres follows the
 // database's collation, so the tie order is set here, the same on both (test/domains-order.test.ts).
 export async function domains(): Promise<{ domain: string; proposals: number }[]> {
   const rows = await store().all<{ domain: string; proposals: number | bigint }>("SELECT domain, COUNT(*) proposals FROM proposals GROUP BY domain");
   return rows.map((r) => ({ domain: r.domain, proposals: Number(r.proposals), key: Buffer.from(r.domain ?? "", "utf8") }))
     .sort((a, b) => b.proposals - a.proposals || Buffer.compare(a.key, b.key))
+    .slice(0, DOMAINS_MAX)
     .map(({ domain, proposals }) => ({ domain, proposals }));
 }
 export async function counts(): Promise<{ blocks: number; txs: number; proposals: number; attestations: number }> {

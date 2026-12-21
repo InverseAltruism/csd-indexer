@@ -1147,7 +1147,7 @@ test("address page: the UTXO count is chain_stats.utxo_count, with no /utxo read
 });
 
 // An address's public key and binding: "shown" once it has spent a coin (chain_stats.spent), and the binding
-// from /key/:a. Bound names the commitment, the record's txid and its block, and the keys it had before, newest first;
+// from /key/:a. Upgraded (bound) names the commitment, the record's txid and its block, and the keys it had before, newest first;
 // with K set and only records below it, not bound and that they were made before K; with K unset, no record counts and
 // those the address has never will. A /key read that fails, a 404 included (the front door's proxy before it passes the
 // route on), a 200 of another shape, or a record the indexer could not read, says it could not check: never "Not bound".
@@ -1177,7 +1177,7 @@ const keyRowsOf = (page: any) => page.evaluate(() => ({ shown: document.querySel
 test("address page: the public key shown once the address has spent; its binding from /key: bound, not bound below K, no record counting while K is unset", { skip: why || false }, async () => {
   Object.assign(S, { market: "off", series: true, shell: true, fail: "", failCode: 500 });
   const want: [string, string, RegExp][] = [
-    [KADDR(0xb1), "Shown · this address has spent a coin", new RegExp(`^Bound · key commitment 0xc1abab.*· set by 0xe1cdcd.* in block ${(TIP - 20).toLocaleString("en-US")}$`)],
+    [KADDR(0xb1), "Shown · this address has spent a coin", new RegExp(`^Upgraded \\(bound\\) · key commitment 0xc1abab.*· set by 0xe1cdcd.* in block ${(TIP - 20).toLocaleString("en-US")}$`)],
     [KADDR(0xb2), "Shown · this address has spent a coin", new RegExp(`^Not bound · 1 key record, made before block ${KAT.toLocaleString("en-US")}, so none counts$`)],
     [KADDR(0xb3), "Not shown · this address has never spent", /^Not bound · 2 key records, none counts yet; a record made before key records count never will$/],
     [KADDR(0xb4), "Shown · this address has spent a coin", /^Not bound · no key record counts yet$/],
@@ -1206,7 +1206,7 @@ for (const [what, code, a] of [["a 500", 500, KADDR(0xb4)], ["a 404", 404, KADDR
       try {
         const got = await keyRowsOf(v.page);
         assert.match(String(got.bind), a !== KADDR(0xb5) ? /^Could not check this address's binding right now\. Try again$/ : /^Could not check this address's key records right now\. Try again$/);
-        assert.doesNotMatch(String(got.bind), /Not bound|Bound/);
+        assert.doesNotMatch(String(got.bind), /not bound|upgraded/i);
         assert.equal(got.shown, "Shown · this address has spent a coin", "the public key row stands on /address alone");
         assert.deepEqual(v.errors, []);
       } finally { await v.close(); }
@@ -1223,7 +1223,7 @@ test("address page: the keys an address had before its current one, newest first
     const v = await open(`/explorer#/address/${a}`, 1280, () => !!document.querySelector("#keyhad"));
     try {
       const got = await had(v.page);
-      assert.match(String((await keyRowsOf(v.page)).bind), /^Bound · key commitment 0xcaabab/, "the current key is the binding");
+      assert.match(String((await keyRowsOf(v.page)).bind), /^Upgraded \(bound\) · key commitment 0xcaabab/, "the current key is the binding");
       assert.equal(got.lines.length, 2, "the two earlier bindings, not the record that bound nothing, not the current key");
       assert.deepEqual(got.copies, [HAD[2]!.commitment, HAD[0]!.commitment], "newest first");
       assert.deepEqual(got.links, [`#/tx/${HAD[2]!.txid}`, `#/block/${HAD[2]!.height}`, `#/tx/${HAD[0]!.txid}`, `#/block/${HAD[0]!.height}`]);
@@ -1277,8 +1277,8 @@ test("home, through the front door and standalone: the public-key census after t
       const got = await keysPanelOf(v.page);
       assert.equal(got.h, `Public keys at block ${TIP.toLocaleString("en-US")}`);
       assert.deepEqual(got.facts, ["Key shown 5,000,000 CSD in 1,234 addresses that have spent", "Key not shown 1,090,000 CSD in 56 addresses that never spent",
-        "Bound 0 CSD in 0 addresses with a binding"]);
-      assert.match(String(got.note), /when it spends a coin\. The coins of bound addresses are part of Key shown, and Bound counts every bound address, also one that holds nothing\. From the fork height, a planned upgrade of the chain to post-quantum signatures, only its bound key can spend from a bound address\. No key record counts yet: records count only from a height a later release will name\.$/);
+        "Upgraded (bound) 0 CSD in 0 addresses with a binding"]);
+      assert.match(String(got.note), /when it spends a coin\. The coins of bound addresses are part of Key shown, and Upgraded \(bound\) counts every bound address, also one that holds nothing\. From the fork height, a planned upgrade of the chain to post-quantum signatures, only its bound key can spend from a bound address\. No key record counts yet: records count only from a height a later release will name\.$/);
       assert.equal(got.afterCsd, true, "right after the CSD section");
       assert.deepEqual(v.failed, [OFF], "no read failed but the market's, which is off");
       assert.deepEqual(v.errors, []);
@@ -1294,9 +1294,16 @@ test("home, through the front door and standalone: the public-key census after t
     v = await open("/explorer", 1280, () => !!document.querySelector("#keys-panel"));
     try {
       const got = await keysPanelOf(v.page);
-      assert.equal(got.facts[2], "Bound 1 CSD in 1 address with a binding");
+      assert.equal(got.facts[2], "Upgraded (bound) 1 CSD in 1 address with a binding");
       assert.match(String(got.note), new RegExp(`Key records count from block ${KAT.toLocaleString("en-US")}\\.$`));
     } finally { await v.close(); }
+    // H named: planned up to the block before it, and from it on what holds
+    for (const [H, says] of [[TIP + 1, "From the fork height, a planned upgrade of the chain to post-quantum signatures,"], [TIP, `Since block ${TIP.toLocaleString("en-US")}`]] as const) {
+      INDEXER["/exposure"] = { ...base, key_records_from: KAT, pq_height: H };
+      v = await open("/explorer", 1280, () => !!document.querySelector("#keys-panel"));
+      try { assert.ok(String((await keysPanelOf(v.page)).note).includes(`holds nothing. ${says} only its bound key can spend from a bound address. Key records`), `H ${H}`); }
+      finally { await v.close(); }
+    }
     // records the fold could not read: the figures stand, and the note says how many they leave out
     INDEXER["/exposure"] = { ...base, records_unreadable: 3 };
     v = await open("/explorer", 1280, () => !!document.querySelector("#keys-panel"));
@@ -1754,10 +1761,12 @@ test("name page: owner and resolves-to as grouped addresses, the primary name be
 });
 
 // The search: a number, a hash or an address as pasted (spaces, separators, no 0x), a name in one word, and anything else
-// a domain only when the indexer knows it; otherwise "Nothing found" naming what was searched.
+// a domain only when the indexer holds a proposal in it, /domains listing it or not; otherwise "Nothing found" naming what
+// was searched.
 test("search: each kind of query lands on its page; \"hello world\" and 40 x's are \"Nothing found\" naming the query; a known domain is its page", { skip: why || false }, async () => {
   Object.assign(S, { market: "off", series: true, shell: true, cx: "up" });
   INDEXER["/domain/cairnx:v1/proposals"] = PROPS.slice(0, 3);
+  INDEXER["/domain/small topic/proposals"] = PROPS.slice(3, 4);
   const h = TIP - 3;
   try {
     const v = await open("/explorer", 1280, () => !!document.querySelector("#pu-hr"));
@@ -1771,7 +1780,7 @@ test("search: each kind of query lands on its page; \"hello world\" and 40 x's a
       for (const [q, want] of [[h.toLocaleString("en-US"), `#/block/${h}`], [` ${String(h).slice(0, 3)} ${String(h).slice(3)} `, `#/block/${h}`],
         [MINER.slice(2), `#/address/${MINER}`], ["0x" + MINER.slice(2).toUpperCase(), `#/address/${MINER}`], ["solo.csd", "#/name/solo"], ["Solo", "#/name/solo"],
         [PROVEN, `#/tx/${PROVEN}`], ["0x" + "ab".repeat(32), "#/tx/0x" + "ab".repeat(32)], ["999999", "#/block/999999"], ["twin.CSD", "#/name/twin"],
-        ["cairnx:v1", "#/domain/cairnx%3Av1"]] as const) {
+        ["cairnx:v1", "#/domain/cairnx%3Av1"], ["small topic", "#/domain/small%20topic"]] as const) {
         assert.equal(await go(q, want), want, JSON.stringify(q));
       }
       for (const q of ["hello world", "x".repeat(40)]) {
@@ -1786,7 +1795,7 @@ test("search: each kind of query lands on its page; \"hello world\" and 40 x's a
     // a link to a domain with no proposals: the same miss
     const d = await open("/explorer#/domain/hello%20world", 1280, () => /Nothing found/.test(document.body.innerText));
     try { assert.match(await text(d), /no proposals in the domain \u201chello world\u201d\./); } finally { await d.close(); }
-  } finally { INDEXER["/domain/cairnx:v1/proposals"] = []; }
+  } finally { INDEXER["/domain/cairnx:v1/proposals"] = []; delete INDEXER["/domain/small topic/proposals"]; }
 });
 
 // A domain's ledger: the indexer's newest 100, its total from /domains, then 100 more a read.
@@ -2120,7 +2129,7 @@ const failedView = async (v: View) => ({ title: await v.page.textContent("h2.ex-
 // no such record; a 429 is the failed state with Try again on every route, and the view loads once the reads answer.
 for (const [route, fail, path] of [["transaction", "/tx/", `/explorer#/tx/${PROVEN}`], ["block", "/block-height/", `/explorer#/block/${TIP - 3}`],
   ["address", "/address/", `/explorer#/address/${WALLET}`], ["proposal", "/proposal/", `/explorer#/proposal/${CONTENT_PROPS.good.txid}`],
-  ["domain", "/domain/", "/explorer#/domain/cairnx%3Av1"], ["search", "/domains", "/explorer#/search/hello%20world"],
+  ["domain", "/domain/", "/explorer#/domain/cairnx%3Av1"], ["search", "/domain/", "/explorer#/search/hello%20world"],
   ["a txid the indexer lacks whose block read is limited", "/block/", `/explorer#/tx/0x${"cd".repeat(32)}`]] as const) {
   test(`a 429 on the ${route} route is the failed state with Try again, never "Nothing found"`, { skip: why || false }, async () => {
     Object.assign(S, { market: "off", series: true, shell: true, cx: "up", fail: fail, failCode: 429 });
